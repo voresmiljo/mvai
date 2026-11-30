@@ -99,6 +99,20 @@ export function classifyInquiry(message: string): Inquiry | null {
   return { kind: "source", query, tokens: words };
 }
 
+const FOLDER_CUES: { id: (typeof THEME_FOLDERS)[number]["id"]; pattern: RegExp }[] = [
+  { id: "artsbeskyttelse", pattern: /flagermus|bilag\s*iv\b|yngle-?\s*og\s*raste|artikel\s*12\b|markfirben|hasselm(?:us|uus)|birkemus|\bodder\b|\bpadder?\b/i },
+  { id: "artsforvaltning", pattern: /forvaltningsplan|artsbiologi/i },
+  { id: "natura2000", pattern: /natura\s*2000|habitatomr[aå]de|fuglebeskyttelsesomr[aå]de|artikel\s*6\b/i },
+  { id: "paragraf_3_natur", pattern: /§\s*3\b|beskyttede naturtyper/i },
+  { id: "stoej_og_luft", pattern: /\bst[øo]j\b|vibrationer|luftkvalitet|luftforurening/i },
+  { id: "grundvand", pattern: /grundvand|spildevand|vandrammedirektiv|drikkevand/i },
+  { id: "kyst_og_landskab", pattern: /kystn[æe]r|beskyttelseslinje|strandbeskyttelse|landskabsbillede/i },
+  { id: "kulturarv", pattern: /kulturarv|ark[æa]olog|fortidsminde|kirkeomgiv/i },
+  { id: "ve_anlaeg", pattern: /vindm[øo]ll|solcelle|ve-anl[æa]g/i },
+  { id: "byudvikling", pattern: /byudvikling|erhvervsomr[aå]de/i },
+  { id: "sagsbehandling", pattern: /inhabilitet|begrundelseskrav|begrundelsespligt|partsh[øo]ring|officialprincip/i },
+];
+
 export function searchCoverageLine(themeIds: string[], uploads: string[] = []): string {
   const names: string[] = [];
   for (const id of themeIds) {
@@ -107,6 +121,20 @@ export function searchCoverageLine(themeIds: string[], uploads: string[] = []): 
   }
   const files = uploads.map((name) => name.trim()).filter(Boolean);
   return `Søgning foretaget i: ${["Grundmappe", ...names, ...files].join(" + ")}`;
+}
+
+export function omittedFolderNote(message: string, themeIds: string[], answer = ""): string {
+  const selected = new Set(themeIds);
+  const names = FOLDER_CUES.filter((cue) => cue.pattern.test(message) && !selected.has(cue.id))
+    .map((cue) => THEME_FOLDERS.find((folder) => folder.id === cue.id)?.name || "")
+    .filter((name) => name && !answer.toLowerCase().includes(name.toLowerCase()))
+    .slice(0, 3);
+  if (!names.length) return "";
+  if (names.length === 1) {
+    return `Søgningen har ikke omfattet mappen ${names[0]}. Slå den til, hvis den skal med.`;
+  }
+  const last = names[names.length - 1];
+  return `Søgningen har ikke omfattet mapperne ${names.slice(0, -1).join(", ")} og ${last}. Slå dem til, hvis de skal med.`;
 }
 
 export function foldRiskIntoBody(text: string): string {
@@ -118,7 +146,7 @@ export function foldRiskIntoBody(text: string): string {
   return body ? `${body}\n\n${sentence}` : sentence;
 }
 
-export function withSearchCoverage(text: string, themes: string[], uploads: string[] = []): string {
+export function withSearchCoverage(text: string, themes: string[], uploads: string[] = [], message = ""): string {
   const folded = foldRiskIntoBody(text).replace(/\n*_?Søgning foretaget i:[^\n]*_?\s*$/i, "").trim();
   if (
     /^(?:Dette emne ligger efter alt at dømme uden for|Modtaget – jeg har registreret|Der fremgår ikke umiddelbart oplysninger)/.test(
@@ -127,7 +155,9 @@ export function withSearchCoverage(text: string, themes: string[], uploads: stri
   ) {
     return folded;
   }
-  return `${folded}\n\n${searchCoverageLine(themes, uploads)}`;
+  const note = omittedFolderNote(message, themes, folded);
+  const body = note ? `${folded}\n\n${note}` : folded;
+  return `${body}\n\n${searchCoverageLine(themes, uploads)}`;
 }
 
 function tokensOf(value: string): string[] {
