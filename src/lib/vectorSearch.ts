@@ -1,6 +1,6 @@
 import { SEARCH_WAIT_MS } from "@/lib/functionDuration";
 import { originalSourceIds } from "@/lib/sourceOriginals";
-import { rankLegalSources } from "@/lib/sourceRank";
+import { orderLegalSources } from "@/lib/sourceRank";
 import { supabase } from "@/lib/supabase";
 import OpenAI from "openai";
 
@@ -52,7 +52,7 @@ export async function searchSupabaseLegalSources(
         });
 
         if (!error && data && Array.isArray(data) && data.length > 0) {
-          const ranked = rankLegalSources(data.map((row: {
+          const ranked = orderLegalSources(prompt, data.map((row: {
             id: string;
             title: string;
             citation: string;
@@ -61,6 +61,7 @@ export async function searchSupabaseLegalSources(
             source_type?: string;
             pdf_file_name: string;
             pdf_url: string;
+            theme?: string | null;
             metadata?: { date?: string };
             similarity: number;
           }) => ({
@@ -75,7 +76,8 @@ export async function searchSupabaseLegalSources(
             hasOriginal: false,
             relevanceScore: Math.round(row.similarity * 100),
             sourceType: row.source_type || "",
-          })));
+            theme: row.theme ?? null,
+          }))).map(withoutTheme);
           return withOriginals(ranked);
         }
       }
@@ -102,7 +104,7 @@ export async function searchSupabaseLegalSources(
 
     const { data, error } = await query;
     if (!error && data && Array.isArray(data) && data.length > 0) {
-      const ranked = rankLegalSources(data.map((row) => ({
+      const ranked = orderLegalSources(prompt, data.map((row) => ({
         id: row.id,
         title: row.title,
         citation: row.citation,
@@ -114,7 +116,8 @@ export async function searchSupabaseLegalSources(
         hasOriginal: false,
         relevanceScore: 92,
         sourceType: row.source_type || "",
-      })));
+        theme: row.theme ?? null,
+      }))).map(withoutTheme);
       return withOriginals(ranked);
     }
   } catch (err) {
@@ -122,6 +125,12 @@ export async function searchSupabaseLegalSources(
   }
 
   return [];
+}
+
+function withoutTheme<T extends { theme?: string | null }>(source: T): Omit<T, "theme"> {
+  const { theme, ...rest } = source;
+  void theme;
+  return rest;
 }
 
 async function withOriginals(sources: RetrievedSource[]): Promise<RetrievedSource[]> {
