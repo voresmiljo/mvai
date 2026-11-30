@@ -145,7 +145,7 @@ function uploadedDocument(value: unknown): { id: string; name: string; text: str
 function presentReply(message: string, text: string, themes: string[], uploads: string[]): string {
   const shaped = shapeReply(text);
   if (asksToCreateOutput(message)) return resumeText(shaped);
-  return withSearchCoverage(shaped, themes, uploads);
+  return withSearchCoverage(shaped, themes, uploads, message);
 }
 
 export async function POST(req: Request) {
@@ -292,6 +292,7 @@ DIT RETSLIGE ARBEJDSOMRÅDE FOR DENNE SAG ER:
 - Sag: ${caseTitle || "Miljøsag"} (${caseNumber || "2026"})
 - Sagsakter: ${fileContext}
 - Aktive Temamapper: ${themes.join(", ") || "Ingen specifikke (kun grundlovgivning)"}
+Søgningen omfatter grundmappen og de aktive temamapper. En temamappe uden flueben er ikke søgt. Skriv ikke, at den er søgt, og citér ikke dens indhold.
 
 MEDFØLGENDE RETSKILDER OG NÆVNSPRAKSIS FRA SYSTEMETS KILDEMATRIX:
 ${sourcesContext}
