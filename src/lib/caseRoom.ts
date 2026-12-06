@@ -34,6 +34,7 @@ export type StoredDocument = {
   included: boolean;
   text?: string;
   personalData?: string;
+  personalDataAccepted?: boolean;
 };
 
 export type StoredNote = {
@@ -120,12 +121,15 @@ function document(value: unknown): StoredDocument | null {
   const name = text(row.name, 180);
   if (!name) return null;
   const body = typeof row.text === "string" ? row.text.replace(/\u0000/g, "").trim().slice(0, 40000) : "";
+  const accepted = row.personalDataAccepted === true;
+  const pending = accepted ? "" : text(row.personalData, 120);
   return {
     id: text(row.id, 80) || `dok-${name.slice(0, 24)}`,
     name,
-    personalData: text(row.personalData, 120) || undefined,
-    included: text(row.personalData, 120) ? false : row.included !== false,
-    text: text(row.personalData, 120) ? undefined : body || undefined,
+    personalData: pending || undefined,
+    personalDataAccepted: accepted || undefined,
+    included: pending ? false : row.included !== false,
+    text: pending ? undefined : body || undefined,
   };
 }
 
@@ -150,7 +154,13 @@ const ROOM_LIMIT = 350000;
 export const ROOM_SAVE_LIMIT = 60000;
 
 function documentWithoutText(file: StoredDocument): StoredDocument {
-  return { id: file.id, name: file.name, included: file.included, personalData: file.personalData };
+  return {
+    id: file.id,
+    name: file.name,
+    included: file.included,
+    personalData: file.personalData,
+    personalDataAccepted: file.personalDataAccepted,
+  };
 }
 
 function shrinkRoom(room: CaseRoom, messages: number, messageText: number, noteText: number, keepSources: boolean): CaseRoom {
