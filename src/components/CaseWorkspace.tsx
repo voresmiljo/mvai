@@ -1336,7 +1336,7 @@ export function CaseWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           vote,
-          comment: feedbackExpected.trim() ? feedbackNote : "",
+          comment: vote === "up" ? feedbackNote.trim() : feedbackExpected.trim() ? feedbackNote.trim() : "",
           fault: vote === "down" ? feedbackFault : "",
           expected: vote === "down" ? expectedText : "",
           omittedSources: vote === "down" && feedbackFault === "source" ? msg.omittedSources || [] : [],

@@ -5,7 +5,7 @@ import { Mail, ArrowRight } from "lucide-react";
 export const metadata = {
   title: "Om MVAI.dk",
   description:
-    "Formålet med Miljøvurderingsvejen, brugerfladen, kvalitetssikringen og hvordan kildevalget påvirker præcisionen.",
+    "Formålet med Miljøvurderingsvejen, brugerfladen, kvalitetssikringen, tilbagemelding på svar og hvordan kildevalget påvirker præcisionen.",
 };
 
 export default function AboutPage() {
@@ -18,7 +18,10 @@ export default function AboutPage() {
           <section className="space-y-3">
             <h2 className="text-xl font-bold text-slate-900">Formål</h2>
             <p className="text-sm leading-relaxed text-slate-700">
-              Formålet med Miljøvurderingsvejen (MVAI) er at styrke kvaliteten, overblikket og gennemskueligheden i arbejdet med miljøvurderinger. Platformen gør det muligt hurtigt, objektivt og præcist at holde sagsdokumenter op mod det gældende retsgrundlag, officielle vejledninger og relevant klagenævnspraksis. Ved altid at forankre analyserne direkte i et fagligt kurateret kildekorpus sikres det, at besvarelserne er juridisk underbyggede, sporbare og fri for opdigtede antagelser.
+              Formålet med Miljøvurderingsvejen (MVAI) er at styrke kvaliteten, overblikket og gennemskueligheden i arbejdet med miljøvurderinger. Her kan sagsdokumenter holdes op mod det gældende retsgrundlag, de officielle vejledninger og relevant klagenævnspraksis.
+            </p>
+            <p className="text-sm leading-relaxed text-slate-700">
+              Besvarelsen skrives ud fra uddrag i et bibliotek, som fagpersoner har læst og godkendt. En henvisning bliver stående, når det, sætningen påstår, kan findes i uddraget. Modellen kan stadig finde på noget, kilderne ikke siger. Svaret er derfor et arbejdsgrundlag, som kan åbnes og kontrolleres. Det er ikke en garanti mod opdigtede antagelser, og det træffer ikke afgørelsen.
             </p>
           </section>
 
@@ -63,6 +66,29 @@ export default function AboutPage() {
               </li>
               <li>
                 <span className="font-semibold text-slate-900">Inddragelse af egne dokumenter:</span> Brugerens egne oprettede dokumenter og producerede notater indgår kun i analysen, når de aktivt er slået til på sagen. Da egne dokumenter har en anden karakter end de officielle retskilder i arkivet, anbefales det at holde kildevalget så præcist som muligt for at opnå de mest entydige analyser.
+              </li>
+            </ul>
+          </section>
+
+          <section className="space-y-3">
+            <h2 className="text-xl font-bold text-slate-900">Tilbagemelding</h2>
+            <p className="text-sm leading-relaxed text-slate-700">
+              Under hvert svar kan brugeren sætte tommel op eller tommel ned. Meldingen sendes til kontakt@mvai.dk og kan sendes, når brugeren er logget ind. Spørgsmålet, svaret og de kilder, svaret henviser til, følger med.
+            </p>
+            <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-700">
+              <li>
+                <span className="font-semibold text-slate-900">Tommel op:</span> Brugeren kan skrive en kort bemærkning. Bemærkningen er valgfri.
+              </li>
+              <li>
+                <span className="font-semibold text-slate-900">Tommel ned:</span> Brugeren vælger én fejl og skriver, hvad svaret skulle have sagt. En kort bemærkning kan tilføjes. Fejlene er:
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  <li>Sætningen stemmer ikke med det uddrag, kilden åbner.</li>
+                  <li>Oplysningen står i den uploadede fil, men ikke i de uddrag, svaret bygger på.</li>
+                  <li>Den lov, vejledning eller kendelse, svaret skulle bruge, er ikke blandt kilderne.</li>
+                </ul>
+              </li>
+              <li>
+                <span className="font-semibold text-slate-900">Kilder, der ikke kom med:</span> Vælger brugeren den sidste fejl, følger de uddrag, som søgningen fandt, men som ikke blev brugt i svaret, med i mailen. Listen vises ikke under svaret.
               </li>
             </ul>
           </section>
