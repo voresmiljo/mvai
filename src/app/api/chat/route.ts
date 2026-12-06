@@ -237,7 +237,12 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     // Hent retskilder via semantisk vektorsøgning i Supabase
     // Når databasen er tom, er retrievedSources tom, og Claude svarer ud fra de reelle forhold jf. prompten
     const modelSignal = () => AbortSignal.any([req.signal, AbortSignal.timeout(MODEL_WAIT_MS)]);
-    const retrievedSources = (await searchSupabaseLegalSources(message, scope, themes, req.signal)).slice(0, 5);
+    const foundSources = await searchSupabaseLegalSources(message, scope, themes, req.signal);
+    const retrievedSources = foundSources.sources.slice(0, 5);
+    const omittedSources = foundSources.omitted.slice(0, 10).map((source) => ({
+      title: source.title,
+      citation: source.citation,
+    }));
     if (req.signal.aborted) return new Response(null, { status: 499 });
     const uploadSources = (
       await caseActSources({
@@ -444,6 +449,7 @@ Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. F
         return NextResponse.json({
           text: presentReply(message, cited.text, themes, uploadNames),
           sources: cited.sources,
+          omittedSources,
           modelUsed: usedModel,
           isLiveLLM: true,
         });
@@ -453,6 +459,7 @@ Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. F
           return NextResponse.json({
             text: LATE_ANSWER,
             sources: [],
+            omittedSources,
             modelUsed: "",
             isLiveLLM: false,
           });
@@ -493,6 +500,7 @@ Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. F
         return NextResponse.json({
           text: presentReply(message, cited.text, themes, uploadNames),
           sources: cited.sources,
+          omittedSources,
           modelUsed: "GPT-4o",
           isLiveLLM: true,
         });
@@ -502,6 +510,7 @@ Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. F
           return NextResponse.json({
             text: LATE_ANSWER,
             sources: [],
+            omittedSources,
             modelUsed: "",
             isLiveLLM: false,
           });
@@ -533,6 +542,7 @@ Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. F
       ...dynamicResponse,
       text: presentReply(message, cited.text, themes, uploadNames),
       sources: cited.sources,
+      omittedSources,
       modelUsed: "",
       isLiveLLM: false,
     });

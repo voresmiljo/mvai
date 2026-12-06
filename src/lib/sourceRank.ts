@@ -70,3 +70,12 @@ export function orderLegalSources<T extends RankableSource & { theme?: string | 
   const rest = tagged.filter((item) => !matched.has(item)).sort(byRank);
   return [...front, ...rest].slice(0, keep).map((item) => item.source);
 }
+
+export function partitionLegalSources<T extends RankableSource & { theme?: string | null }>(
+  question: string,
+  sources: T[],
+  keep = 5
+): { kept: T[]; omitted: T[] } {
+  const ordered = orderLegalSources(question, sources, sources.length);
+  return { kept: ordered.slice(0, keep), omitted: ordered.slice(keep) };
+}

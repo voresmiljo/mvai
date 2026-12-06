@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { AnswerBody } from "@/components/AnswerBody";
 import { deleteCaseFile, loadCaseFile, saveCaseFile } from "@/lib/caseFileStore";
+import { ANSWER_FAULTS, type AnswerFault } from "@/lib/answerFeedback";
 import { prepareRoomSave, type CaseRoom } from "@/lib/caseRoom";
 import { personalDataFound, personalDataLabel, scanPersonalData } from "@/lib/personalDataScan";
 import { isPlaceholderTitle } from "@/lib/caseTitles";
@@ -69,6 +70,7 @@ interface ChatMessage {
   text: string;
   warning?: string;
   sources?: SourceSnippet[];
+  omittedSources?: { title: string; citation: string }[];
   modelUsed?: string;
   placedInOutput?: boolean;
 }
@@ -480,6 +482,8 @@ export function CaseWorkspace({
   const [feedbackVote, setFeedbackVote] = useState<Record<string, "up" | "down">>({});
   const [feedbackOpenId, setFeedbackOpenId] = useState<string | null>(null);
   const [feedbackNote, setFeedbackNote] = useState("");
+  const [feedbackFault, setFeedbackFault] = useState<AnswerFault | "">("");
+  const [feedbackExpected, setFeedbackExpected] = useState("");
   const [feedbackState, setFeedbackState] = useState<Record<string, "sending" | "sent" | "error">>({});
 
   // Loading state for LLM analysis
@@ -858,6 +862,15 @@ export function CaseWorkspace({
         text: reply,
         warning: data.warning,
         sources: data.sources || [],
+        omittedSources: Array.isArray(data.omittedSources)
+          ? data.omittedSources
+              .filter((item: { title?: unknown; citation?: unknown }) => item && typeof item.title === "string" && item.title.trim())
+              .slice(0, 10)
+              .map((item: { title: string; citation?: unknown }) => ({
+                title: item.title.trim(),
+                citation: typeof item.citation === "string" ? item.citation.trim() : "",
+              }))
+          : undefined,
         modelUsed: data.modelUsed,
         placedInOutput: createOutput && usableReply,
       };
@@ -1268,13 +1281,21 @@ export function CaseWorkspace({
   const chooseFeedback = (msgId: string, vote: "up" | "down") => {
     if (feedbackState[msgId] === "sent" || feedbackState[msgId] === "sending") return;
     setFeedbackVote((prev) => ({ ...prev, [msgId]: vote }));
-    if (feedbackOpenId !== msgId) setFeedbackNote("");
+    if (feedbackOpenId !== msgId) {
+      setFeedbackNote("");
+      setFeedbackFault("");
+      setFeedbackExpected("");
+    } else if (feedbackVote[msgId] !== vote) {
+      setFeedbackFault("");
+      setFeedbackExpected("");
+    }
     setFeedbackOpenId(msgId);
   };
 
   const sendFeedback = async (msg: ChatMessage) => {
     const vote = feedbackVote[msg.id];
     if (!vote || feedbackState[msg.id] === "sending") return;
+    if (vote === "down" && (!feedbackFault || !feedbackExpected.trim())) return;
     const index = messages.findIndex((item) => item.id === msg.id);
     let question = "";
     for (let i = index - 1; i >= 0; i -= 1) {
@@ -1291,6 +1312,9 @@ export function CaseWorkspace({
         body: JSON.stringify({
           vote,
           comment: feedbackNote,
+          fault: vote === "down" ? feedbackFault : "",
+          expected: vote === "down" ? feedbackExpected : "",
+          omittedSources: vote === "down" && feedbackFault === "source" ? msg.omittedSources || [] : [],
           question,
           answer: msg.text,
           themes: selectedThemes.map((id) => AVAILABLE_THEMES.find((theme) => theme.id === id)?.name || id),
@@ -1751,6 +1775,34 @@ export function CaseWorkspace({
                             void sendFeedback(msg);
                           }}
                         >
+                          {feedbackVote[msg.id] === "down" && (
+                            <fieldset className="mb-2 space-y-1.5">
+                              <legend className="text-[11px] font-semibold text-slate-800">Hvilken fejl er det?</legend>
+                              {ANSWER_FAULTS.map((fault) => (
+                                <label key={fault.id} className="flex items-start gap-2 text-[11px] leading-snug text-slate-700">
+                                  <input
+                                    type="radio"
+                                    name={`feedback-fault-${msg.id}`}
+                                    value={fault.id}
+                                    checked={feedbackFault === fault.id}
+                                    onChange={() => setFeedbackFault(fault.id)}
+                                    className="mt-0.5 accent-[#0F382C]"
+                                  />
+                                  <span>{fault.label}</span>
+                                </label>
+                              ))}
+                              <label className="mt-1 block text-[11px] font-semibold text-slate-800">
+                                Hvad skulle svaret have sagt?
+                                <textarea
+                                  rows={2}
+                                  maxLength={1000}
+                                  value={feedbackExpected}
+                                  onChange={(event) => setFeedbackExpected(event.target.value)}
+                                  className="mt-1 w-full resize-none rounded border border-slate-200 px-2 py-1 text-xs font-normal text-slate-800 focus:outline-none"
+                                />
+                              </label>
+                            </fieldset>
+                          )}
                           <textarea
                             rows={2}
                             maxLength={200}
@@ -1765,7 +1817,10 @@ export function CaseWorkspace({
                             </span>
                             <button
                               type="submit"
-                              disabled={feedbackState[msg.id] === "sending"}
+                              disabled={
+                                feedbackState[msg.id] === "sending" ||
+                                (feedbackVote[msg.id] === "down" && (!feedbackFault || !feedbackExpected.trim()))
+                              }
                               className="rounded bg-[#0F382C] px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-40 cursor-pointer"
                             >
                               {feedbackState[msg.id] === "sending" ? "Sender..." : "Send"}
