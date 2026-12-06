@@ -7,6 +7,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { AnswerBody } from "@/components/AnswerBody";
 import { deleteCaseFile, loadCaseFile, saveCaseFile } from "@/lib/caseFileStore";
 import { prepareRoomSave, type CaseRoom } from "@/lib/caseRoom";
+import { personalDataFound, personalDataLabel, scanPersonalData } from "@/lib/personalDataScan";
 import { isPlaceholderTitle } from "@/lib/caseTitles";
 import { downloadNote } from "@/lib/noteDownload";
 import { asksToCreateOutput, createdOutputTitle, isOutputSaveOnly, outputDraft, resumeText } from "@/lib/outputSave";
@@ -262,6 +263,7 @@ type CaseDocument = {
   included: boolean;
   text?: string;
   reading?: boolean;
+  personalData?: string;
 };
 
 function newCaseDocument(name: string): CaseDocument {
@@ -451,6 +453,8 @@ export function CaseWorkspace({
   }
   const fileTextRef = useRef<Map<string, string>>(new Map());
   const filePagesRef = useRef(new Map<string, UploadPage[]>());
+  const heldUploads = useRef(new Map<string, { text: string; pages: UploadPage[]; fileName: string }>());
+  const sourceInputRef = useRef<HTMLInputElement>(null);
   const fileBytesRef = useRef(new Map<string, File>());
   const pendingReads = useRef<Map<string, Promise<void>>>(new Map());
   if (primaryFile?.text) fileTextRef.current.set(primaryFile.id, primaryFile.text);
@@ -510,14 +514,23 @@ export function CaseWorkspace({
   const [storedCaseTick, setStoredCaseTick] = useState(0);
 
   const [inputPrompt, setInputPrompt] = useState("");
+  const [uploadGateOpen, setUploadGateOpen] = useState(false);
+  const [uploadChecked, setUploadChecked] = useState(false);
+  const [uploadConsentAt, setUploadConsentAt] = useState(restored?.uploadConsentAt || "");
   const [builderOpen, setBuilderOpen] = useState(false);
   const [builderTopic, setBuilderTopic] = useState("");
   const [builderPurpose, setBuilderPurpose] = useState("");
   const [builderProblem, setBuilderProblem] = useState("");
   const [enhancing, setEnhancing] = useState(false);
 
-  const roomStateRef = useRef({ messages, primaryFile, supplementaryFiles, notes: generatedNotes });
-  roomStateRef.current = { messages, primaryFile, supplementaryFiles, notes: generatedNotes };
+  const roomStateRef = useRef({
+    messages,
+    primaryFile,
+    supplementaryFiles,
+    notes: generatedNotes,
+    uploadConsentAt,
+  });
+  roomStateRef.current = { messages, primaryFile, supplementaryFiles, notes: generatedNotes, uploadConsentAt };
 
   const sendRoom = (keepalive: boolean) => {
     const id = activeCaseIdRef.current;
@@ -550,7 +563,7 @@ export function CaseWorkspace({
       return;
     }
     sendRoom(true);
-  }, [messages, primaryFile, supplementaryFiles, generatedNotes, storedCaseTick]);
+  }, [messages, primaryFile, supplementaryFiles, generatedNotes, storedCaseTick, uploadConsentAt]);
 
   useEffect(() => {
     const flush = () => sendRoom(true);
@@ -586,7 +599,7 @@ export function CaseWorkspace({
 
   const documentsForTitle = () =>
     [filesRef.current.primary, ...filesRef.current.secondary]
-      .filter((file): file is CaseDocument => Boolean(file))
+      .filter((file): file is CaseDocument => Boolean(file && !file.personalData))
       .map((file) => ({
         name: file.name,
         text: (fileTextRef.current.get(file.id) || file.text || "").slice(0, 6000),
@@ -797,7 +810,7 @@ export function CaseWorkspace({
           caseId: activeCaseIdRef.current,
           caseTitle: savedTitle.current,
           caseNumber: caseNumberRef.current,
-          primaryFile: filesRef.current.primary?.included
+          primaryFile: filesRef.current.primary?.included && !filesRef.current.primary.personalData
             ? {
                 id: filesRef.current.primary.id,
                 name: filesRef.current.primary.name,
@@ -806,7 +819,7 @@ export function CaseWorkspace({
               }
             : null,
           supplementaryFiles: filesRef.current.secondary
-            .filter((file) => file.included)
+            .filter((file) => file.included && !file.personalData)
             .map((file) => ({
               id: file.id,
               name: file.name,
@@ -916,6 +929,21 @@ export function CaseWorkspace({
   const rememberDocumentText = (id: string, file: File, apply: (text: string) => void) => {
     const task = readDocument(file)
       .then(({ text, pages }) => {
+        const hit = scanPersonalData(text);
+        if (personalDataFound(hit)) {
+          heldUploads.current.set(id, { text, pages, fileName: file.name });
+          fileTextRef.current.delete(id);
+          filePagesRef.current.delete(id);
+          const label = personalDataLabel(hit);
+          const update = (item: CaseDocument) =>
+            item.id === id
+              ? { ...item, name: file.name, reading: false, included: false, text: "", personalData: label }
+              : item;
+          setPrimaryFile((current) => (current ? update(current) : current));
+          setSupplementaryFiles((current) => current.map(update));
+          return;
+        }
+        heldUploads.current.delete(id);
         fileTextRef.current.set(id, text);
         filePagesRef.current.set(id, pages);
         apply(text);
@@ -978,6 +1006,19 @@ export function CaseWorkspace({
     for (const item of placed) readIntoDocument(item.id, item.file);
   };
 
+  const openUploadGate = () => {
+    setUploadChecked(false);
+    setUploadGateOpen(true);
+  };
+
+  const confirmUploadGate = () => {
+    if (!uploadChecked) return;
+    setUploadConsentAt(new Date().toISOString());
+    setUploadGateOpen(false);
+    setUploadChecked(false);
+    sourceInputRef.current?.click();
+  };
+
   useEffect(() => {
     let cancel = false;
     const boot = bootDocuments.current;
@@ -989,7 +1030,20 @@ export function CaseWorkspace({
     for (const item of known) {
       void loadCaseFile(item.id).then((file) => {
         if (cancel || !file) return;
+        if (item.personalData) {
+          readIntoDocument(item.id, file);
+          return;
+        }
         if (item.text) {
+          const hit = scanPersonalData(item.text);
+          if (personalDataFound(hit)) {
+            const label = personalDataLabel(hit);
+            const update = (current: CaseDocument) =>
+              current.id === item.id ? { ...current, included: false, personalData: label } : current;
+            setPrimaryFile((current) => (current ? update(current) : current));
+            setSupplementaryFiles((current) => current.map(update));
+            return;
+          }
           void readDocument(file).then(({ pages }) => {
             if (cancel) return;
             filePagesRef.current.set(item.id, pages);
@@ -1008,6 +1062,11 @@ export function CaseWorkspace({
   }, [caseId]);
 
   const toggleUploadedFile = (id: string) => {
+    const blocked =
+      filesRef.current.primary?.id === id
+        ? filesRef.current.primary.personalData
+        : filesRef.current.secondary.some((file) => file.id === id && file.personalData);
+    if (blocked) return;
     if (filesRef.current.primary?.id === id) {
       setPrimaryFile((current) => (current ? { ...current, included: !current.included } : current));
       return;
@@ -1015,6 +1074,21 @@ export function CaseWorkspace({
     setSupplementaryFiles((current) =>
       current.map((file) => (file.id === id ? { ...file, included: !file.included } : file))
     );
+  };
+
+  const acceptPersonalData = (id: string) => {
+    const held = heldUploads.current.get(id);
+    const release = (item: CaseDocument): CaseDocument =>
+      item.id === id ? { ...item, included: true, personalData: undefined, text: held?.text ?? item.text } : item;
+    if (held) {
+      fileTextRef.current.set(id, held.text);
+      filePagesRef.current.set(id, held.pages);
+      indexUploadedPages(id, held.fileName, held.pages);
+      heldUploads.current.delete(id);
+    }
+    setPrimaryFile((current) => (current ? release(current) : current));
+    setSupplementaryFiles((current) => current.map(release));
+    nameFromDocuments();
   };
 
   const removeUploadedSource = (id: string) => {
@@ -1028,6 +1102,7 @@ export function CaseWorkspace({
       return;
     }
     fileBytesRef.current.delete(id);
+    heldUploads.current.delete(id);
     fileTextRef.current.delete(id);
     filePagesRef.current.delete(id);
     pendingReads.current.delete(id);
@@ -1395,38 +1470,65 @@ export function CaseWorkspace({
               </div>
             ) : leftPanelTab === "kilder" ? (
               <div className="space-y-3 p-4">
-                <label
-                  htmlFor="mvai-source-file"
+                <button
+                  type="button"
                   data-upload="source"
-                  className="relative flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-[#0F382C] bg-white px-3 py-2 text-xs font-bold text-[#0F382C] hover:bg-emerald-50"
+                  onClick={openUploadGate}
+                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-[#0F382C] bg-white px-3 py-2 text-xs font-bold text-[#0F382C] hover:bg-emerald-50"
                 >
                   <Upload className="h-3.5 w-3.5 shrink-0 text-[#2E8B57]" />
                   <span>Upload kilde</span>
-                  <input
-                    id="mvai-source-file"
-                    type="file"
-                    multiple
-                    accept=".pdf,.doc,.docx,.odt,.txt,.rtf,application/pdf"
-                    className="absolute h-px w-px overflow-hidden opacity-0"
-                    onChange={handleSourcesSelected}
-                  />
-                </label>
+                </button>
+                <input
+                  ref={sourceInputRef}
+                  id="mvai-source-file"
+                  type="file"
+                  multiple
+                  accept=".pdf,.doc,.docx,.odt,.txt,.rtf,application/pdf"
+                  className="hidden"
+                  onChange={handleSourcesSelected}
+                />
                 {primaryFile || supplementaryFiles.length > 0 ? (
                   <div className="space-y-2">
                     {[
                       ...(primaryFile ? [{ file: primaryFile, primary: true }] : []),
                       ...supplementaryFiles.map((file) => ({ file, primary: false })),
                     ].map(({ file, primary }) => (
-                      <UploadedSourceRow
-                        key={file.id}
-                        fileId={file.id}
-                        name={file.name}
-                        included={file.included}
-                        primary={primary}
-                        onToggle={() => toggleUploadedFile(file.id)}
-                        onTogglePrimary={(next) => setSourcePrimary(file.id, next)}
-                        onView={() => openUploadedSource(file.id)}
-                      />
+                      <div key={file.id} className="space-y-1">
+                        <UploadedSourceRow
+                          fileId={file.id}
+                          name={file.name}
+                          included={file.included}
+                          primary={primary}
+                          onToggle={() => toggleUploadedFile(file.id)}
+                          onTogglePrimary={(next) => setSourcePrimary(file.id, next)}
+                          onView={() => openUploadedSource(file.id)}
+                        />
+                        {file.personalData ? (
+                          <div className="rounded-md border border-amber-300 bg-amber-50 px-2 py-2 text-[11px] leading-snug text-amber-950">
+                            <p>
+                              Filen ser ud til at indeholde {file.personalData}. Den er ikke taget med i sagen, før du
+                              vælger at fortsætte. Kontrollen fanger ikke navne og adresser.
+                            </p>
+                            <div className="mt-2 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => acceptPersonalData(file.id)}
+                                className="rounded-md border border-amber-800 bg-white px-2 py-1 font-semibold text-amber-950 hover:bg-amber-100"
+                              >
+                                Fortsæt alligevel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeUploadedSource(file.id)}
+                                className="rounded-md border border-red-700 bg-white px-2 py-1 font-semibold text-red-700 hover:bg-red-50"
+                              >
+                                Fjern filen
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
                     ))}
                   </div>
                 ) : (
@@ -2070,6 +2172,47 @@ export function CaseWorkspace({
                 className="rounded-md bg-[#0F382C] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#14493a] cursor-pointer"
               >
                 Indsæt i chat
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {uploadGateOpen && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/40 p-4">
+          <form
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-4 shadow-xl"
+            onSubmit={(event) => {
+              event.preventDefault();
+              confirmUploadGate();
+            }}
+          >
+            <h2 className="text-sm font-bold text-slate-900">Bekræft før upload</h2>
+            <label className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-slate-800">
+              <input
+                type="checkbox"
+                checked={uploadChecked}
+                onChange={(event) => setUploadChecked(event.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[#0F382C]"
+              />
+              <span>
+                Jeg bekræfter, at dokumentet enten er anonymiseret, eller at myndigheden har behandlingshjemmel til at
+                behandle eventuelle personoplysninger i sagsakten.
+              </span>
+            </label>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setUploadGateOpen(false)}
+                className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Annuller
+              </button>
+              <button
+                type="submit"
+                disabled={!uploadChecked}
+                className="rounded-md bg-[#0F382C] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#14493a] disabled:cursor-not-allowed disabled:bg-slate-300"
+              >
+                Vælg fil
               </button>
             </div>
           </form>

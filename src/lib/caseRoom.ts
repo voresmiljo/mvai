@@ -27,6 +27,7 @@ export type StoredDocument = {
   name: string;
   included: boolean;
   text?: string;
+  personalData?: string;
 };
 
 export type StoredNote = {
@@ -45,6 +46,7 @@ export type CaseRoom = {
   supplementaryFiles: StoredDocument[];
   notes: StoredNote[];
   themes: string[];
+  uploadConsentAt?: string;
   savedAt?: number;
 };
 
@@ -103,8 +105,9 @@ function document(value: unknown): StoredDocument | null {
   return {
     id: text(row.id, 80) || `dok-${name.slice(0, 24)}`,
     name,
-    included: row.included !== false,
-    text: body || undefined,
+    personalData: text(row.personalData, 120) || undefined,
+    included: text(row.personalData, 120) ? false : row.included !== false,
+    text: text(row.personalData, 120) ? undefined : body || undefined,
   };
 }
 
@@ -129,7 +132,7 @@ const ROOM_LIMIT = 350000;
 export const ROOM_SAVE_LIMIT = 60000;
 
 function documentWithoutText(file: StoredDocument): StoredDocument {
-  return { id: file.id, name: file.name, included: file.included };
+  return { id: file.id, name: file.name, included: file.included, personalData: file.personalData };
 }
 
 function shrinkRoom(room: CaseRoom, messages: number, messageText: number, noteText: number, keepSources: boolean): CaseRoom {
@@ -193,6 +196,7 @@ export function sanitizeCaseRoom(value: unknown): CaseRoom | null {
       ? row.notes.map(note).filter((item): item is StoredNote => item !== null).slice(0, 20)
       : [],
     themes: [],
+    uploadConsentAt: text(row.uploadConsentAt, 40) || undefined,
     savedAt: typeof row.savedAt === "number" && Number.isFinite(row.savedAt) ? row.savedAt : undefined,
   };
 }
