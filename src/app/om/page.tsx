@@ -18,7 +18,10 @@ export default function AboutPage() {
           <section className="space-y-3">
             <h2 className="text-xl font-bold text-slate-900">Formål</h2>
             <p className="text-sm leading-relaxed text-slate-700">
-              Formålet med Miljøvurderingsvejen (MVAI) er at styrke kvaliteten, overblikket og gennemskueligheden i arbejdet med miljøvurderinger. Platformen gør det muligt hurtigt, objektivt og præcist at holde sagsdokumenter op mod det gældende retsgrundlag, officielle vejledninger og relevant klagenævnspraksis. Ved altid at forankre analyserne direkte i et fagligt kurateret kildekorpus sikres det, at besvarelserne er juridisk underbyggede, sporbare og fri for opdigtede antagelser.
+              Formålet med Miljøvurderingsvejen (MVAI) er at styrke kvaliteten, overblikket og gennemskueligheden i arbejdet med miljøvurderinger. Her kan sagsdokumenter holdes op mod det gældende retsgrundlag, de officielle vejledninger og relevant klagenævnspraksis.
+            </p>
+            <p className="text-sm leading-relaxed text-slate-700">
+              Besvarelsen skrives ud fra uddrag i et bibliotek, som fagpersoner har læst og godkendt. En henvisning bliver stående, når det, sætningen påstår, kan findes i uddraget. Modellen kan stadig finde på noget, kilderne ikke siger. Svaret er derfor et arbejdsgrundlag, som kan åbnes og kontrolleres. Det er ikke en garanti mod opdigtede antagelser, og det træffer ikke afgørelsen.
             </p>
           </section>
 
