@@ -12,6 +12,11 @@ export type StoredSource = {
   sourceType?: string;
 };
 
+export type OmittedSource = {
+  title: string;
+  citation: string;
+};
+
 export type StoredMessage = {
   id: string;
   sender: "user" | "ai";
@@ -19,6 +24,7 @@ export type StoredMessage = {
   text: string;
   warning?: string;
   sources?: StoredSource[];
+  omittedSources?: OmittedSource[];
   modelUsed?: string;
 };
 
@@ -76,6 +82,14 @@ function source(value: unknown): StoredSource | null {
   };
 }
 
+function omittedSource(value: unknown): OmittedSource | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  const title = text(row.title, 180);
+  if (!title) return null;
+  return { title, citation: text(row.citation, 180) };
+}
+
 function message(value: unknown): StoredMessage | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
@@ -85,6 +99,9 @@ function message(value: unknown): StoredMessage | null {
   const sources = Array.isArray(row.sources)
     ? row.sources.map(source).filter((item): item is StoredSource => item !== null).slice(0, 8)
     : undefined;
+  const omittedSources = Array.isArray(row.omittedSources)
+    ? row.omittedSources.map(omittedSource).filter((item): item is OmittedSource => item !== null).slice(0, 10)
+    : [];
   return {
     id,
     sender: row.sender,
@@ -92,6 +109,7 @@ function message(value: unknown): StoredMessage | null {
     text: body,
     warning: text(row.warning, 500) || undefined,
     sources,
+    omittedSources: omittedSources.length ? omittedSources : undefined,
     modelUsed: text(row.modelUsed, 40) || undefined,
   };
 }

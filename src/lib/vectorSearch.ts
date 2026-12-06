@@ -1,6 +1,6 @@
 import { SEARCH_WAIT_MS } from "@/lib/functionDuration";
 import { originalSourceIds } from "@/lib/sourceOriginals";
-import { orderLegalSources } from "@/lib/sourceRank";
+import { partitionLegalSources } from "@/lib/sourceRank";
 import { supabase } from "@/lib/supabase";
 import OpenAI from "openai";
 
@@ -18,14 +18,21 @@ export interface RetrievedSource {
   sourceType?: string;
 }
 
+export type LegalSearchResult = {
+  sources: RetrievedSource[];
+  omitted: RetrievedSource[];
+};
+
+const EMPTY_SEARCH: LegalSearchResult = { sources: [], omitted: [] };
+
 export async function searchSupabaseLegalSources(
   prompt: string,
   scope: "projekt" | "plan",
   themes: string[] = [],
   signal?: AbortSignal
-): Promise<RetrievedSource[]> {
+): Promise<LegalSearchResult> {
   if (!supabase) {
-    return [];
+    return EMPTY_SEARCH;
   }
 
   // 1. Forsøg semantisk vektorsøgning via OpenAI embeddings, hvis OPENAI_API_KEY er aktiv
@@ -52,7 +59,7 @@ export async function searchSupabaseLegalSources(
         });
 
         if (!error && data && Array.isArray(data) && data.length > 0) {
-          const ranked = orderLegalSources(prompt, data.map((row: {
+          const ranked = partitionLegalSources(prompt, data.map((row: {
             id: string;
             title: string;
             citation: string;
@@ -77,17 +84,17 @@ export async function searchSupabaseLegalSources(
             relevanceScore: Math.round(row.similarity * 100),
             sourceType: row.source_type || "",
             theme: row.theme ?? null,
-          }))).map(withoutTheme);
-          return withOriginals(ranked);
+          })));
+          return finishSearch(ranked);
         }
       }
     } catch (err) {
-      if (signal?.aborted) return [];
+      if (signal?.aborted) return EMPTY_SEARCH;
       console.warn("Vector embedding search skipped, falling back to text query:", err);
     }
   }
 
-  if (signal?.aborted) return [];
+  if (signal?.aborted) return EMPTY_SEARCH;
 
   // 2. Direkte metadata- og tekstsøgning i Supabase (hvis vektorsøgning ikke returnerer noget)
   try {
@@ -104,7 +111,7 @@ export async function searchSupabaseLegalSources(
 
     const { data, error } = await query;
     if (!error && data && Array.isArray(data) && data.length > 0) {
-      const ranked = orderLegalSources(prompt, data.map((row) => ({
+      const ranked = partitionLegalSources(prompt, data.map((row) => ({
         id: row.id,
         title: row.title,
         citation: row.citation,
@@ -117,14 +124,25 @@ export async function searchSupabaseLegalSources(
         relevanceScore: 92,
         sourceType: row.source_type || "",
         theme: row.theme ?? null,
-      }))).map(withoutTheme);
-      return withOriginals(ranked);
+      })));
+      return finishSearch(ranked);
     }
   } catch (err) {
     console.error("Supabase direct query error:", err);
   }
 
-  return [];
+  return EMPTY_SEARCH;
+}
+
+async function finishSearch<T extends RetrievedSource & { theme?: string | null }>(ranked: {
+  kept: T[];
+  omitted: T[];
+}): Promise<LegalSearchResult> {
+  const [sources, omitted] = await Promise.all([
+    withOriginals(ranked.kept.map(withoutTheme)),
+    withOriginals(ranked.omitted.map(withoutTheme)),
+  ]);
+  return { sources, omitted };
 }
 
 function withoutTheme<T extends { theme?: string | null }>(source: T): Omit<T, "theme"> {
