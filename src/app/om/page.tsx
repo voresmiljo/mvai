@@ -29,7 +29,7 @@ export default function AboutPage() {
             </p>
             <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-700">
               <li>
-                <span className="font-semibold text-slate-900">Sagsdokumenter (som bruger selv uploader):</span> Enhver analyse tager udgangspunkt i et <span className="font-semibold text-slate-900">primært dokument</span> — f.eks. et planudkast, en miljørapport, en afgørelse eller en screeningsansøgning. Dette kan suppleres af <span className="font-semibold text-slate-900">sekundære dokumenter</span>, som giver ekstra kontekst eller skal sammenholdes med primærdokumentet.
+                <span className="font-semibold text-slate-900">Sagsdokumenter (som bruger selv uploader):</span> Brugeren kan lægge egne sagsakter på sagen, f.eks. et planudkast, en miljørapport, en afgørelse eller en screeningsansøgning. Én fil kan markeres som <span className="font-semibold text-slate-900">primær</span>. De øvrige supplerer den. Spørgsmål kan også stilles alene ud fra grundmappen og temamapperne.
               </li>
               <li>
                 <span className="font-semibold text-slate-900">Grundmappe:</span> Er altid aktiv som det juridiske fundament. Den indeholder miljøvurderingsloven, gældende bekendtgørelser og de overordnede officielle vejledninger.
@@ -50,7 +50,7 @@ export default function AboutPage() {
                 <span className="font-semibold text-slate-900">Faglig kuratering:</span> Alle dokumenter i det fælles arkiv er udvalgt og kvalitetssikret af fagpersoner med specialistuddannelse inden for miljøvurdering. Et dokument inkluderes først i grundmappen eller temamapperne, når det er gennemlæst og godkendt.
               </li>
               <li>
-                <span className="font-semibold text-slate-900">Fuld fortrolighed:</span> Primære og sekundære dokumenter, som brugeren lægger på en specifik sag, forbliver fortrolige og tilknyttet den enkelte sag. De blandes aldrig ind i det fælles arkiv og anvendes <span className="font-semibold text-slate-900">ikke</span> til at træne AI-modeller.
+                <span className="font-semibold text-slate-900">Fuld fortrolighed:</span> Primære og sekundære dokumenter, som brugeren lægger på en specifik sag, forbliver fortrolige og tilknyttet den enkelte sag. De blandes aldrig ind i det fælles arkiv og anvendes <span className="font-semibold text-slate-900">ikke</span> til at træne AI-modeller. Før en fil vælges, bekræfter brugeren, at dokumentet er anonymiseret, eller at myndigheden har behandlingshjemmel. Programmet advarer, hvis teksten indeholder et CPR-nummer, en e-mailadresse eller et telefonnummer. Kontrollen fanger ikke navne og adresser.
               </li>
             </ul>
           </section>
@@ -59,7 +59,7 @@ export default function AboutPage() {
             <h2 className="text-xl font-bold text-slate-900">Kildeomfang og præcision</h2>
             <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-700">
               <li>
-                <span className="font-semibold text-slate-900">Fokuseret kildevalg:</span> Analysens præcision er højest, når kildegrundlaget er skarpt afgrænset. Grundmappen udgør altid det faste fundament, mens hver tilvalgt temamappe tilføjer et specifikt fagområde. Aktivering af mere end tre temamapper ad gangen gør søgningen bredere, hvilket kan øge usikkerheden, da kilderne berører mange forskellige faglige emner.
+                <span className="font-semibold text-slate-900">Fokuseret kildevalg:</span> Analysens præcision er højest, når kildegrundlaget er skarpt afgrænset. Grundmappen er altid med. Der kan vælges op til tre temamapper ad gangen, så søgningen holder sig til de fagområder, sagen handler om.
               </li>
               <li>
                 <span className="font-semibold text-slate-900">Inddragelse af egne dokumenter:</span> Brugerens egne oprettede dokumenter og producerede notater indgår kun i analysen, når de aktivt er slået til på sagen. Da egne dokumenter har en anden karakter end de officielle retskilder i arkivet, anbefales det at holde kildevalget så præcist som muligt for at opnå de mest entydige analyser.
