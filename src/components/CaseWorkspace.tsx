@@ -266,6 +266,7 @@ type CaseDocument = {
   text?: string;
   reading?: boolean;
   personalData?: string;
+  personalDataAccepted?: boolean;
 };
 
 function newCaseDocument(name: string): CaseDocument {
@@ -943,7 +944,10 @@ export function CaseWorkspace({
     const task = readDocument(file)
       .then(({ text, pages }) => {
         const hit = scanPersonalData(text);
-        if (personalDataFound(hit)) {
+        const accepted =
+          (filesRef.current.primary?.id === id && filesRef.current.primary.personalDataAccepted) ||
+          filesRef.current.secondary.some((item) => item.id === id && item.personalDataAccepted);
+        if (personalDataFound(hit) && !accepted) {
           heldUploads.current.set(id, { text, pages, fileName: file.name });
           fileTextRef.current.delete(id);
           filePagesRef.current.delete(id);
@@ -1043,6 +1047,18 @@ export function CaseWorkspace({
     for (const item of known) {
       void loadCaseFile(item.id).then((file) => {
         if (cancel || !file) return;
+        if (item.personalDataAccepted) {
+          if (item.text) {
+            void readDocument(file).then(({ pages }) => {
+              if (cancel) return;
+              filePagesRef.current.set(item.id, pages);
+              indexUploadedPages(item.id, file.name, pages);
+            });
+            return;
+          }
+          readIntoDocument(item.id, file);
+          return;
+        }
         if (item.personalData) {
           readIntoDocument(item.id, file);
           return;
@@ -1092,7 +1108,9 @@ export function CaseWorkspace({
   const acceptPersonalData = (id: string) => {
     const held = heldUploads.current.get(id);
     const release = (item: CaseDocument): CaseDocument =>
-      item.id === id ? { ...item, included: true, personalData: undefined, text: held?.text ?? item.text } : item;
+      item.id === id
+        ? { ...item, included: true, personalData: undefined, personalDataAccepted: true, text: held?.text ?? item.text }
+        : item;
     if (held) {
       fileTextRef.current.set(id, held.text);
       filePagesRef.current.set(id, held.pages);
