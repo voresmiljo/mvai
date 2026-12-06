@@ -493,6 +493,7 @@ export function CaseWorkspace({
   const answerAbort = useRef<AbortController | null>(null);
   const pendingQuestion = useRef<{ id: string; text: string } | null>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
+  const feedbackFormRef = useRef<HTMLFormElement>(null);
 
   // Chat message state: starter altid helt rent med en velkomsthilsen
   const [messages, setMessages] = useState<ChatMessage[]>(restored?.messages ?? [welcomeMessage()]);
@@ -508,6 +509,11 @@ export function CaseWorkspace({
     const frame = requestAnimationFrame(pinToLatest);
     return () => cancelAnimationFrame(frame);
   }, [messages]);
+
+  const openFeedbackVote = feedbackOpenId ? feedbackVote[feedbackOpenId] : undefined;
+  useLayoutEffect(() => {
+    feedbackFormRef.current?.scrollIntoView({ block: "end" });
+  }, [feedbackOpenId, openFeedbackVote]);
 
   // Generated long-form notes / outputs in studio
   const [generatedNotes, setGeneratedNotes] = useState<GeneratedNote[]>(restored?.notes ?? []);
@@ -1788,7 +1794,8 @@ export function CaseWorkspace({
                       </div>
                       {feedbackOpenId === msg.id && feedbackState[msg.id] !== "sent" && (
                         <form
-                          className="mt-2 rounded-lg border border-slate-200 bg-white p-2"
+                          ref={feedbackFormRef}
+                          className="mt-2 scroll-mb-3 rounded-lg border border-slate-200 bg-white p-2"
                           onSubmit={(event) => {
                             event.preventDefault();
                             void sendFeedback(msg);
