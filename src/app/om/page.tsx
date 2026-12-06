@@ -5,7 +5,7 @@ import { Mail, ArrowRight } from "lucide-react";
 export const metadata = {
   title: "Om MVAI.dk",
   description:
-    "Formålet med Miljøvurderingsvejen, brugerfladen, kvalitetssikringen og hvordan kildevalget påvirker præcisionen.",
+    "Formålet med Miljøvurderingsvejen, brugerfladen, kvalitetssikringen, tilbagemelding på svar og hvordan kildevalget påvirker præcisionen.",
 };
 
 export default function AboutPage() {
@@ -63,6 +63,29 @@ export default function AboutPage() {
               </li>
               <li>
                 <span className="font-semibold text-slate-900">Inddragelse af egne dokumenter:</span> Brugerens egne oprettede dokumenter og producerede notater indgår kun i analysen, når de aktivt er slået til på sagen. Da egne dokumenter har en anden karakter end de officielle retskilder i arkivet, anbefales det at holde kildevalget så præcist som muligt for at opnå de mest entydige analyser.
+              </li>
+            </ul>
+          </section>
+
+          <section className="space-y-3">
+            <h2 className="text-xl font-bold text-slate-900">Tilbagemelding</h2>
+            <p className="text-sm leading-relaxed text-slate-700">
+              Under hvert svar kan brugeren sætte tommel op eller tommel ned. Meldingen sendes til kontakt@mvai.dk og kan sendes, når brugeren er logget ind. Spørgsmålet, svaret og de kilder, svaret henviser til, følger med.
+            </p>
+            <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-700">
+              <li>
+                <span className="font-semibold text-slate-900">Tommel op:</span> Brugeren kan skrive en kort bemærkning. Bemærkningen er valgfri.
+              </li>
+              <li>
+                <span className="font-semibold text-slate-900">Tommel ned:</span> Brugeren vælger én fejl og skriver, hvad svaret skulle have sagt. En kort bemærkning kan tilføjes. Fejlene er:
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  <li>Sætningen stemmer ikke med det uddrag, kilden åbner.</li>
+                  <li>Oplysningen står i den uploadede fil, men ikke i de uddrag, svaret bygger på.</li>
+                  <li>Den lov, vejledning eller kendelse, svaret skulle bruge, er ikke blandt kilderne.</li>
+                </ul>
+              </li>
+              <li>
+                <span className="font-semibold text-slate-900">Kilder, der ikke kom med:</span> Vælger brugeren den sidste fejl, følger de uddrag, som søgningen fandt, men som ikke blev brugt i svaret, med i mailen. Listen vises ikke under svaret.
               </li>
             </ul>
           </section>
