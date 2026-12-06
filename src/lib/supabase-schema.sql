@@ -49,6 +49,8 @@ returns table (
   similarity float
 )
 language plpgsql
+security invoker
+set search_path = public
 as $$
 begin
   return query
@@ -76,3 +78,17 @@ $$;
 
 -- Originalfilen ligger i det private bucket source-originals.
 -- Stien gemmes i metadata.original_path. Søgefunktionen læser den ikke.
+
+-- 6. Rækken må læses af en logget bruger. Skrivning sker med service-rollen på serveren.
+alter table public.legal_sources enable row level security;
+
+revoke all on table public.legal_sources from anon;
+
+grant select on table public.legal_sources to authenticated;
+
+drop policy if exists "legal_sources_read" on public.legal_sources;
+create policy "legal_sources_read"
+  on public.legal_sources
+  for select
+  to authenticated
+  using (true);
