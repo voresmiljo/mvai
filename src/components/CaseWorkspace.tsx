@@ -1295,7 +1295,8 @@ export function CaseWorkspace({
   const sendFeedback = async (msg: ChatMessage) => {
     const vote = feedbackVote[msg.id];
     if (!vote || feedbackState[msg.id] === "sending") return;
-    if (vote === "down" && (!feedbackFault || !feedbackExpected.trim())) return;
+    const expectedText = feedbackExpected.trim() || feedbackNote.trim();
+    if (vote === "down" && (!feedbackFault || !expectedText)) return;
     const index = messages.findIndex((item) => item.id === msg.id);
     let question = "";
     for (let i = index - 1; i >= 0; i -= 1) {
@@ -1311,9 +1312,9 @@ export function CaseWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           vote,
-          comment: feedbackNote,
+          comment: feedbackExpected.trim() ? feedbackNote : "",
           fault: vote === "down" ? feedbackFault : "",
-          expected: vote === "down" ? feedbackExpected : "",
+          expected: vote === "down" ? expectedText : "",
           omittedSources: vote === "down" && feedbackFault === "source" ? msg.omittedSources || [] : [],
           question,
           answer: msg.text,
@@ -1798,7 +1799,8 @@ export function CaseWorkspace({
                                   maxLength={1000}
                                   value={feedbackExpected}
                                   onChange={(event) => setFeedbackExpected(event.target.value)}
-                                  className="mt-1 w-full resize-none rounded border border-slate-200 px-2 py-1 text-xs font-normal text-slate-800 focus:outline-none"
+                                  placeholder="Skriv, hvad svaret skulle have sagt"
+                                  className="mt-1 w-full resize-none rounded border border-slate-200 px-2 py-1 text-xs font-normal text-slate-800 placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
                                 />
                               </label>
                             </fieldset>
@@ -1808,7 +1810,7 @@ export function CaseWorkspace({
                             maxLength={200}
                             value={feedbackNote}
                             onChange={(event) => setFeedbackNote(event.target.value)}
-                            placeholder="Kort bemærkning"
+                            placeholder="Kort bemærkning, valgfri"
                             className="w-full resize-none rounded border border-slate-200 px-2 py-1 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
                           />
                           <div className="mt-1.5 flex items-center justify-between gap-2">
@@ -1819,9 +1821,10 @@ export function CaseWorkspace({
                               type="submit"
                               disabled={
                                 feedbackState[msg.id] === "sending" ||
-                                (feedbackVote[msg.id] === "down" && (!feedbackFault || !feedbackExpected.trim()))
+                                (feedbackVote[msg.id] === "down" &&
+                                  (!feedbackFault || !(feedbackExpected.trim() || feedbackNote.trim())))
                               }
-                              className="rounded bg-[#0F382C] px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+                              className="rounded bg-[#0F382C] px-2.5 py-1 text-[11px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                             >
                               {feedbackState[msg.id] === "sending" ? "Sender..." : "Send"}
                             </button>
