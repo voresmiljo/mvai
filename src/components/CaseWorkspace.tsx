@@ -15,7 +15,7 @@ import { asksToCreateOutput, createdOutputTitle, isOutputSaveOnly, outputDraft, 
 import { sourceFileTitle } from "@/lib/sourceSummary";
 import { buildQuestion } from "@/lib/promptSupport";
 import { INITIAL_CASES } from "@/lib/casesData";
-import { THEME_CATEGORIES, THEME_FOLDERS } from "@/lib/themeFolders";
+import { THEME_FOLDERS } from "@/lib/themeFolders";
 import {
   Folder,
   Upload,
@@ -1594,41 +1594,36 @@ export function CaseWorkspace({
                     <span className="text-xs font-semibold text-slate-500">{selectedThemes.length}/3 aktive</span>
                   </div>
                   <p className="mb-3 text-[11px] text-slate-500">Aktivér de fagområder, sagen handler om.</p>
-                  <div className="space-y-4">
-                    {THEME_CATEGORIES.map((category) => (
-                      <div key={category.id} className="space-y-2">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{category.name}</p>
-                        {AVAILABLE_THEMES.filter((theme) => theme.category === category.id).map((theme) => {
-                          const isChecked = selectedThemes.includes(theme.id);
-                          return (
-                            <div
-                              key={theme.id}
-                              onClick={(event) => {
-                                if ((event.target as HTMLElement).tagName === "INPUT") return;
-                                handleToggleTheme(theme.id);
-                              }}
-                              data-theme={theme.id}
-                              className={`flex cursor-pointer items-center gap-2.5 rounded-lg border p-2.5 text-xs transition-all ${
-                                isChecked
-                                  ? "border-emerald-600/40 bg-white text-slate-900 shadow-2xs"
-                                  : "border-slate-200 bg-white/60 text-slate-600 hover:bg-white"
-                              }`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onClick={(event) => event.stopPropagation()}
-                                onChange={() => handleToggleTheme(theme.id)}
-                                className="rounded border-slate-300 text-[#0F382C] focus:ring-[#0F382C]"
-                              />
-                              <span className={`font-semibold ${isChecked ? "text-[#0F382C]" : "text-slate-700"}`}>
-                                {theme.name}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ))}
+                  <div className="space-y-2">
+                    {AVAILABLE_THEMES.map((theme) => {
+                      const isChecked = selectedThemes.includes(theme.id);
+                      return (
+                        <div
+                          key={theme.id}
+                          onClick={(event) => {
+                            if ((event.target as HTMLElement).tagName === "INPUT") return;
+                            handleToggleTheme(theme.id);
+                          }}
+                          data-theme={theme.id}
+                          className={`flex cursor-pointer items-center gap-2.5 rounded-lg border p-2.5 text-xs transition-all ${
+                            isChecked
+                              ? "border-emerald-600/40 bg-white text-slate-900 shadow-2xs"
+                              : "border-slate-200 bg-white/60 text-slate-600 hover:bg-white"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onClick={(event) => event.stopPropagation()}
+                            onChange={() => handleToggleTheme(theme.id)}
+                            className="rounded border-slate-300 text-[#0F382C] focus:ring-[#0F382C]"
+                          />
+                          <span className={`font-semibold ${isChecked ? "text-[#0F382C]" : "text-slate-700"}`}>
+                            {theme.name}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
