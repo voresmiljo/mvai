@@ -946,24 +946,29 @@ export function CaseWorkspace({
     }).catch(() => undefined);
   };
 
-  const rememberDocumentText = (id: string, file: File, apply: (text: string) => void) => {
+  const rememberDocumentText = (id: string, file: File, apply: (text: string) => void, block: boolean) => {
     const task = readDocument(file)
       .then(({ text, pages }) => {
+        const stored =
+          (filesRef.current.primary?.id === id ? filesRef.current.primary : null) ||
+          filesRef.current.secondary.find((item) => item.id === id);
+        const accepted = Boolean(stored?.personalDataAccepted);
         const hit = scanPersonalData(text);
-        const accepted =
-          (filesRef.current.primary?.id === id && filesRef.current.primary.personalDataAccepted) ||
-          filesRef.current.secondary.some((item) => item.id === id && item.personalDataAccepted);
-        if (personalDataFound(hit) && !accepted) {
+        if (block && !accepted && personalDataFound(hit)) {
           heldUploads.current.set(id, { text, pages, fileName: file.name });
           fileTextRef.current.delete(id);
           filePagesRef.current.delete(id);
           const label = personalDataLabel(hit);
           const update = (item: CaseDocument) =>
-            item.id === id
-              ? { ...item, name: file.name, reading: false, included: false, text: "", personalData: label }
-              : item;
+            item.id !== id || item.personalDataAccepted
+              ? item
+              : { ...item, name: file.name, reading: false, included: false, text: "", personalData: label };
           setPrimaryFile((current) => (current ? update(current) : current));
           setSupplementaryFiles((current) => current.map(update));
+          return;
+        }
+        if (stored?.personalData && !accepted) {
+          heldUploads.current.set(id, { text, pages, fileName: file.name });
           return;
         }
         heldUploads.current.delete(id);
@@ -983,7 +988,7 @@ export function CaseWorkspace({
     pendingReads.current.set(id, task);
   };
 
-  const readIntoDocument = (id: string, file: File) => {
+  const readIntoDocument = (id: string, file: File, block: boolean) => {
     fileBytesRef.current.set(id, file);
     void saveCaseFile(id, file).catch(() => undefined);
     const markReading = (reading: boolean, text?: string) => {
@@ -996,7 +1001,7 @@ export function CaseWorkspace({
     rememberDocumentText(id, file, (text) => {
       markReading(false, text);
       nameFromDocuments();
-    });
+    }, block);
   };
 
   const handleSourcesSelected = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -1026,7 +1031,7 @@ export function CaseWorkspace({
     setPrimaryFile(nextPrimary);
     setSupplementaryFiles(next);
     filesRef.current = { primary: nextPrimary, secondary: next };
-    for (const item of placed) readIntoDocument(item.id, item.file);
+    for (const item of placed) readIntoDocument(item.id, item.file, true);
   };
 
   const openUploadGate = () => {
@@ -1053,32 +1058,15 @@ export function CaseWorkspace({
     for (const item of known) {
       void loadCaseFile(item.id).then((file) => {
         if (cancel || !file) return;
-        if (item.personalDataAccepted) {
-          if (item.text) {
-            void readDocument(file).then(({ pages }) => {
-              if (cancel) return;
-              filePagesRef.current.set(item.id, pages);
-              indexUploadedPages(item.id, file.name, pages);
-            });
-            return;
-          }
-          readIntoDocument(item.id, file);
-          return;
-        }
-        if (item.personalData) {
-          readIntoDocument(item.id, file);
+        fileBytesRef.current.set(item.id, file);
+        if (item.personalData && !item.personalDataAccepted) {
+          void readDocument(file).then(({ text, pages }) => {
+            if (cancel) return;
+            heldUploads.current.set(item.id, { text, pages, fileName: file.name });
+          });
           return;
         }
         if (item.text) {
-          const hit = scanPersonalData(item.text);
-          if (personalDataFound(hit)) {
-            const label = personalDataLabel(hit);
-            const update = (current: CaseDocument) =>
-              current.id === item.id ? { ...current, included: false, personalData: label } : current;
-            setPrimaryFile((current) => (current ? update(current) : current));
-            setSupplementaryFiles((current) => current.map(update));
-            return;
-          }
           void readDocument(file).then(({ pages }) => {
             if (cancel) return;
             filePagesRef.current.set(item.id, pages);
@@ -1086,7 +1074,7 @@ export function CaseWorkspace({
           });
           return;
         }
-        readIntoDocument(item.id, file);
+        readIntoDocument(item.id, file, false);
       });
     }
     return () => {
@@ -1099,8 +1087,8 @@ export function CaseWorkspace({
   const toggleUploadedFile = (id: string) => {
     const blocked =
       filesRef.current.primary?.id === id
-        ? filesRef.current.primary.personalData
-        : filesRef.current.secondary.some((file) => file.id === id && file.personalData);
+        ? Boolean(filesRef.current.primary.personalData && !filesRef.current.primary.personalDataAccepted)
+        : filesRef.current.secondary.some((file) => file.id === id && file.personalData && !file.personalDataAccepted);
     if (blocked) return;
     if (filesRef.current.primary?.id === id) {
       setPrimaryFile((current) => (current ? { ...current, included: !current.included } : current));
@@ -1553,7 +1541,7 @@ export function CaseWorkspace({
                           onTogglePrimary={(next) => setSourcePrimary(file.id, next)}
                           onView={() => openUploadedSource(file.id)}
                         />
-                        {file.personalData ? (
+                        {file.personalData && !file.personalDataAccepted ? (
                           <div className="rounded-md border border-amber-300 bg-amber-50 px-2 py-2 text-[11px] leading-snug text-amber-950">
                             <p>
                               Filen ser ud til at indeholde {file.personalData}. Den er ikke taget med i sagen, før du
