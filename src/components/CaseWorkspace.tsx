@@ -5,24 +5,28 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { AnswerBody } from "@/components/AnswerBody";
-import { loadCaseFile, saveCaseFile } from "@/lib/caseFileStore";
+import { deleteCaseFile, loadCaseFile, saveCaseFile } from "@/lib/caseFileStore";
+import { ANSWER_FAULTS, type AnswerFault } from "@/lib/answerFeedback";
 import { prepareRoomSave, type CaseRoom } from "@/lib/caseRoom";
+import { personalDataFound, personalDataLabel, scanPersonalData } from "@/lib/personalDataScan";
 import { isPlaceholderTitle } from "@/lib/caseTitles";
 import { downloadNote } from "@/lib/noteDownload";
 import { asksToCreateOutput, createdOutputTitle, isOutputSaveOnly, outputDraft, resumeText } from "@/lib/outputSave";
 import { sourceFileTitle } from "@/lib/sourceSummary";
 import { buildQuestion } from "@/lib/promptSupport";
 import { INITIAL_CASES } from "@/lib/casesData";
-import { THEME_CATEGORIES, THEME_FOLDERS } from "@/lib/themeFolders";
+import { THEME_FOLDERS } from "@/lib/themeFolders";
 import {
   Folder,
   Upload,
   AlertTriangle,
   Download,
   ChevronDown,
+  ChevronUp,
   Sparkles,
   Search,
   ArrowUp,
+  Square,
   BookOpen,
   ArrowLeft,
   Copy,
@@ -66,6 +70,7 @@ interface ChatMessage {
   text: string;
   warning?: string;
   sources?: SourceSnippet[];
+  omittedSources?: { title: string; citation: string }[];
   modelUsed?: string;
   placedInOutput?: boolean;
 }
@@ -136,7 +141,7 @@ function SourceHoverBox({
       <button
         type="button"
         data-upload-view
-        aria-label={`Vis ${name} i kildeviseren`}
+        aria-label={`Vis ${name} i kildeupload`}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -260,6 +265,8 @@ type CaseDocument = {
   included: boolean;
   text?: string;
   reading?: boolean;
+  personalData?: string;
+  personalDataAccepted?: boolean;
 };
 
 function newCaseDocument(name: string): CaseDocument {
@@ -288,12 +295,30 @@ function downloadBlob(blob: Blob, fileName: string) {
   URL.revokeObjectURL(url);
 }
 
-async function readDocument(file: File): Promise<string> {
+type UploadPage = { page: number | null; text: string };
+
+function uploadPagesFrom(value: unknown): UploadPage[] {
+  if (!Array.isArray(value)) return [];
+  const pages: UploadPage[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as { page?: unknown; text?: unknown };
+    const text = typeof row.text === "string" ? row.text.trim() : "";
+    if (!text) continue;
+    const page = typeof row.page === "number" && row.page > 0 ? row.page : null;
+    pages.push({ page, text });
+  }
+  return pages;
+}
+
+async function readDocument(file: File): Promise<{ text: string; pages: UploadPage[] }> {
   const body = new FormData();
   body.append("file", file);
   const res = await fetch("/api/read-document", { method: "POST", body });
   const data = await res.json().catch(() => ({}));
-  return typeof data.text === "string" ? data.text : "";
+  const text = typeof data.text === "string" ? data.text : "";
+  const pages = uploadPagesFrom(data.pages);
+  return { text, pages: pages.length ? pages : text ? [{ page: null, text }] : [] };
 }
 
 function isStoredCaseId(id: string): boolean {
@@ -430,6 +455,9 @@ export function CaseWorkspace({
     bootDocuments.current = { primary: primaryFile, secondary: supplementaryFiles };
   }
   const fileTextRef = useRef<Map<string, string>>(new Map());
+  const filePagesRef = useRef(new Map<string, UploadPage[]>());
+  const heldUploads = useRef(new Map<string, { text: string; pages: UploadPage[]; fileName: string }>());
+  const sourceInputRef = useRef<HTMLInputElement>(null);
   const fileBytesRef = useRef(new Map<string, File>());
   const pendingReads = useRef<Map<string, Promise<void>>>(new Map());
   if (primaryFile?.text) fileTextRef.current.set(primaryFile.id, primaryFile.text);
@@ -438,6 +466,8 @@ export function CaseWorkspace({
   }
   // Left panel: kildeupload vs. temamapper. Right panel: kildeviser vs. output.
   const [leftPanelTab, setLeftPanelTab] = useState<"kilder" | "temaer">("kilder");
+  const [openUploadId, setOpenUploadId] = useState<string | null>(null);
+  const [uploadDownloadError, setUploadDownloadError] = useState("");
   const [rightPanelTab, setRightPanelTab] = useState<"kilde" | "notater">("kilde");
 
   // Active source in right preview panel
@@ -453,10 +483,17 @@ export function CaseWorkspace({
   const [feedbackVote, setFeedbackVote] = useState<Record<string, "up" | "down">>({});
   const [feedbackOpenId, setFeedbackOpenId] = useState<string | null>(null);
   const [feedbackNote, setFeedbackNote] = useState("");
+  const [feedbackFault, setFeedbackFault] = useState<AnswerFault | "">("");
+  const [feedbackExpected, setFeedbackExpected] = useState("");
   const [feedbackState, setFeedbackState] = useState<Record<string, "sending" | "sent" | "error">>({});
 
   // Loading state for LLM analysis
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const answerRun = useRef(0);
+  const answerAbort = useRef<AbortController | null>(null);
+  const pendingQuestion = useRef<{ id: string; text: string } | null>(null);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const feedbackFormRef = useRef<HTMLFormElement>(null);
 
   // Chat message state: starter altid helt rent med en velkomsthilsen
   const [messages, setMessages] = useState<ChatMessage[]>(restored?.messages ?? [welcomeMessage()]);
@@ -473,6 +510,11 @@ export function CaseWorkspace({
     return () => cancelAnimationFrame(frame);
   }, [messages]);
 
+  const openFeedbackVote = feedbackOpenId ? feedbackVote[feedbackOpenId] : undefined;
+  useLayoutEffect(() => {
+    feedbackFormRef.current?.scrollIntoView({ block: "end" });
+  }, [feedbackOpenId, openFeedbackVote]);
+
   // Generated long-form notes / outputs in studio
   const [generatedNotes, setGeneratedNotes] = useState<GeneratedNote[]>(restored?.notes ?? []);
   const [openNoteId, setOpenNoteId] = useState<string | null>(null);
@@ -483,14 +525,23 @@ export function CaseWorkspace({
   const [storedCaseTick, setStoredCaseTick] = useState(0);
 
   const [inputPrompt, setInputPrompt] = useState("");
+  const [uploadGateOpen, setUploadGateOpen] = useState(false);
+  const [uploadChecked, setUploadChecked] = useState(false);
+  const [uploadConsentAt, setUploadConsentAt] = useState(restored?.uploadConsentAt || "");
   const [builderOpen, setBuilderOpen] = useState(false);
   const [builderTopic, setBuilderTopic] = useState("");
   const [builderPurpose, setBuilderPurpose] = useState("");
   const [builderProblem, setBuilderProblem] = useState("");
   const [enhancing, setEnhancing] = useState(false);
 
-  const roomStateRef = useRef({ messages, primaryFile, supplementaryFiles, notes: generatedNotes });
-  roomStateRef.current = { messages, primaryFile, supplementaryFiles, notes: generatedNotes };
+  const roomStateRef = useRef({
+    messages,
+    primaryFile,
+    supplementaryFiles,
+    notes: generatedNotes,
+    uploadConsentAt,
+  });
+  roomStateRef.current = { messages, primaryFile, supplementaryFiles, notes: generatedNotes, uploadConsentAt };
 
   const sendRoom = (keepalive: boolean) => {
     const id = activeCaseIdRef.current;
@@ -523,7 +574,7 @@ export function CaseWorkspace({
       return;
     }
     sendRoom(true);
-  }, [messages, primaryFile, supplementaryFiles, generatedNotes, storedCaseTick]);
+  }, [messages, primaryFile, supplementaryFiles, generatedNotes, storedCaseTick, uploadConsentAt]);
 
   useEffect(() => {
     const flush = () => sendRoom(true);
@@ -559,7 +610,7 @@ export function CaseWorkspace({
 
   const documentsForTitle = () =>
     [filesRef.current.primary, ...filesRef.current.secondary]
-      .filter((file): file is CaseDocument => Boolean(file))
+      .filter((file): file is CaseDocument => Boolean(file && !file.personalData))
       .map((file) => ({
         name: file.name,
         text: (fileTextRef.current.get(file.id) || file.text || "").slice(0, 6000),
@@ -676,6 +727,20 @@ export function CaseWorkspace({
     setRightPanelTab("notater");
   };
 
+  const stopThinking = () => {
+    const pending = pendingQuestion.current;
+    answerRun.current += 1;
+    answerAbort.current?.abort();
+    answerAbort.current = null;
+    pendingQuestion.current = null;
+    if (pending) {
+      setMessages((prev) => prev.filter((msg) => msg.id !== pending.id));
+      setInputPrompt((current) => (current.trim() ? current : pending.text));
+    }
+    setIsAnalyzing(false);
+    promptRef.current?.focus();
+  };
+
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputPrompt.trim() || isAnalyzing) return;
@@ -687,6 +752,11 @@ export function CaseWorkspace({
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       text: userText,
     };
+    const run = ++answerRun.current;
+    const controller = new AbortController();
+    answerAbort.current = controller;
+    pendingQuestion.current = { id: userMsg.id, text: userText };
+    const stillGoing = () => run === answerRun.current && !controller.signal.aborted;
 
     setMessages((prev) => [...prev, userMsg]);
     setInputPrompt("");
@@ -702,6 +772,7 @@ export function CaseWorkspace({
       storeOutput(draft.title, draft.content);
     }
     if (saveOnly && draft) {
+      pendingQuestion.current = null;
       setMessages((prev) => [
         ...prev,
         {
@@ -717,7 +788,8 @@ export function CaseWorkspace({
     try {
       await ensureSavedCase(userText);
     } catch (err) {
-      if (saveOnly) return;
+      if (saveOnly || !stillGoing()) return;
+      pendingQuestion.current = null;
       setMessages((prev) => [
         ...prev,
         {
@@ -731,32 +803,39 @@ export function CaseWorkspace({
       return;
     }
 
+    if (!stillGoing()) return;
     void touchStoredCase(activeCaseIdRef.current);
     await Promise.all([...pendingReads.current.values()]);
 
-    if (saveOnly) return;
+    if (!stillGoing() || saveOnly) return;
 
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           message: userText,
           scope,
           themes: selectedThemes,
+          caseId: activeCaseIdRef.current,
           caseTitle: savedTitle.current,
           caseNumber: caseNumberRef.current,
-          primaryFile: filesRef.current.primary?.included
+          primaryFile: filesRef.current.primary?.included && !filesRef.current.primary.personalData
             ? {
+                id: filesRef.current.primary.id,
                 name: filesRef.current.primary.name,
                 text: fileTextRef.current.get(filesRef.current.primary.id) || filesRef.current.primary.text || "",
+                pages: filePagesRef.current.get(filesRef.current.primary.id) || [],
               }
             : null,
           supplementaryFiles: filesRef.current.secondary
-            .filter((file) => file.included)
+            .filter((file) => file.included && !file.personalData)
             .map((file) => ({
+              id: file.id,
               name: file.name,
               text: fileTextRef.current.get(file.id) || file.text || "",
+              pages: filePagesRef.current.get(file.id) || [],
             })),
           history: messages.slice(-20).map((m) => ({ sender: m.sender, text: m.text })),
           output: generatedNotes
@@ -770,11 +849,13 @@ export function CaseWorkspace({
         }),
       });
 
+      if (!stillGoing()) return;
       if (!res.ok) {
         throw new Error("Fejl fra analyse-API");
       }
 
       const data = await res.json();
+      if (!stillGoing()) return;
       const rawReply = typeof data.text === "string" ? data.text.trim() : "";
       const reply = createOutput ? resumeText(rawReply) : rawReply;
       const usableReply =
@@ -788,16 +869,27 @@ export function CaseWorkspace({
         text: reply,
         warning: data.warning,
         sources: data.sources || [],
+        omittedSources: Array.isArray(data.omittedSources)
+          ? data.omittedSources
+              .filter((item: { title?: unknown; citation?: unknown }) => item && typeof item.title === "string" && item.title.trim())
+              .slice(0, 10)
+              .map((item: { title: string; citation?: unknown }) => ({
+                title: item.title.trim(),
+                citation: typeof item.citation === "string" ? item.citation.trim() : "",
+              }))
+          : undefined,
         modelUsed: data.modelUsed,
         placedInOutput: createOutput && usableReply,
       };
 
+      pendingQuestion.current = null;
       setMessages((prev) => [...prev, aiMsg]);
       if (aiMsg.placedInOutput) {
         storeOutput(createdOutputTitle(userText), reply);
       }
-    } catch {
-      // Graceful fallback
+    } catch (err) {
+      if (!stillGoing() || (err instanceof Error && err.name === "AbortError")) return;
+      pendingQuestion.current = null;
       const aiMsg: ChatMessage = {
         id: `msg-${Date.now() + 1}`,
         sender: "ai",
@@ -809,7 +901,11 @@ export function CaseWorkspace({
       };
       setMessages((prev) => [...prev, aiMsg]);
     } finally {
-      setIsAnalyzing(false);
+      if (run === answerRun.current) {
+        answerAbort.current = null;
+        pendingQuestion.current = null;
+        setIsAnalyzing(false);
+      }
     }
   };
 
@@ -840,14 +936,45 @@ export function CaseWorkspace({
     }
   };
 
+  const indexUploadedPages = (id: string, fileName: string, pages: UploadPage[]) => {
+    const caseId = activeCaseIdRef.current;
+    if (!isStoredCaseId(caseId) || !pages.length) return;
+    void fetch("/api/case-uploads", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ caseId, fileId: id, fileName, pages }),
+    }).catch(() => undefined);
+  };
+
   const rememberDocumentText = (id: string, file: File, apply: (text: string) => void) => {
     const task = readDocument(file)
-      .then((text) => {
+      .then(({ text, pages }) => {
+        const hit = scanPersonalData(text);
+        const accepted =
+          (filesRef.current.primary?.id === id && filesRef.current.primary.personalDataAccepted) ||
+          filesRef.current.secondary.some((item) => item.id === id && item.personalDataAccepted);
+        if (personalDataFound(hit) && !accepted) {
+          heldUploads.current.set(id, { text, pages, fileName: file.name });
+          fileTextRef.current.delete(id);
+          filePagesRef.current.delete(id);
+          const label = personalDataLabel(hit);
+          const update = (item: CaseDocument) =>
+            item.id === id
+              ? { ...item, name: file.name, reading: false, included: false, text: "", personalData: label }
+              : item;
+          setPrimaryFile((current) => (current ? update(current) : current));
+          setSupplementaryFiles((current) => current.map(update));
+          return;
+        }
+        heldUploads.current.delete(id);
         fileTextRef.current.set(id, text);
+        filePagesRef.current.set(id, pages);
         apply(text);
+        indexUploadedPages(id, file.name, pages);
       })
       .catch(() => {
         fileTextRef.current.set(id, "");
+        filePagesRef.current.delete(id);
         apply("");
       })
       .finally(() => {
@@ -898,21 +1025,68 @@ export function CaseWorkspace({
     }
     setPrimaryFile(nextPrimary);
     setSupplementaryFiles(next);
+    filesRef.current = { primary: nextPrimary, secondary: next };
     for (const item of placed) readIntoDocument(item.id, item.file);
+  };
+
+  const openUploadGate = () => {
+    setUploadChecked(false);
+    setUploadGateOpen(true);
+  };
+
+  const confirmUploadGate = () => {
+    if (!uploadChecked) return;
+    setUploadConsentAt(new Date().toISOString());
+    setUploadGateOpen(false);
+    setUploadChecked(false);
+    sourceInputRef.current?.click();
   };
 
   useEffect(() => {
     let cancel = false;
     const boot = bootDocuments.current;
     if (!boot) return;
-    const missing = [
-      ...(boot.primary && !boot.primary.text ? [boot.primary.id] : []),
-      ...boot.secondary.filter((file) => !file.text).map((file) => file.id),
+    const known = [
+      ...(boot.primary ? [boot.primary] : []),
+      ...boot.secondary,
     ];
-    for (const id of missing) {
-      void loadCaseFile(id).then((file) => {
+    for (const item of known) {
+      void loadCaseFile(item.id).then((file) => {
         if (cancel || !file) return;
-        readIntoDocument(id, file);
+        if (item.personalDataAccepted) {
+          if (item.text) {
+            void readDocument(file).then(({ pages }) => {
+              if (cancel) return;
+              filePagesRef.current.set(item.id, pages);
+              indexUploadedPages(item.id, file.name, pages);
+            });
+            return;
+          }
+          readIntoDocument(item.id, file);
+          return;
+        }
+        if (item.personalData) {
+          readIntoDocument(item.id, file);
+          return;
+        }
+        if (item.text) {
+          const hit = scanPersonalData(item.text);
+          if (personalDataFound(hit)) {
+            const label = personalDataLabel(hit);
+            const update = (current: CaseDocument) =>
+              current.id === item.id ? { ...current, included: false, personalData: label } : current;
+            setPrimaryFile((current) => (current ? update(current) : current));
+            setSupplementaryFiles((current) => current.map(update));
+            return;
+          }
+          void readDocument(file).then(({ pages }) => {
+            if (cancel) return;
+            filePagesRef.current.set(item.id, pages);
+            indexUploadedPages(item.id, file.name, pages);
+          });
+          return;
+        }
+        readIntoDocument(item.id, file);
       });
     }
     return () => {
@@ -923,6 +1097,11 @@ export function CaseWorkspace({
   }, [caseId]);
 
   const toggleUploadedFile = (id: string) => {
+    const blocked =
+      filesRef.current.primary?.id === id
+        ? filesRef.current.primary.personalData
+        : filesRef.current.secondary.some((file) => file.id === id && file.personalData);
+    if (blocked) return;
     if (filesRef.current.primary?.id === id) {
       setPrimaryFile((current) => (current ? { ...current, included: !current.included } : current));
       return;
@@ -930,6 +1109,52 @@ export function CaseWorkspace({
     setSupplementaryFiles((current) =>
       current.map((file) => (file.id === id ? { ...file, included: !file.included } : file))
     );
+  };
+
+  const acceptPersonalData = (id: string) => {
+    const held = heldUploads.current.get(id);
+    const release = (item: CaseDocument): CaseDocument =>
+      item.id === id
+        ? { ...item, included: true, personalData: undefined, personalDataAccepted: true, text: held?.text ?? item.text }
+        : item;
+    if (held) {
+      fileTextRef.current.set(id, held.text);
+      filePagesRef.current.set(id, held.pages);
+      indexUploadedPages(id, held.fileName, held.pages);
+      heldUploads.current.delete(id);
+    }
+    setPrimaryFile((current) => (current ? release(current) : current));
+    setSupplementaryFiles((current) => current.map(release));
+    nameFromDocuments();
+  };
+
+  const removeUploadedSource = (id: string) => {
+    const currentPrimary = filesRef.current.primary;
+    const secondary = filesRef.current.secondary;
+    if (currentPrimary?.id === id) {
+      setPrimaryFile(null);
+    } else if (secondary.some((file) => file.id === id)) {
+      setSupplementaryFiles(secondary.filter((file) => file.id !== id));
+    } else {
+      return;
+    }
+    fileBytesRef.current.delete(id);
+    heldUploads.current.delete(id);
+    fileTextRef.current.delete(id);
+    filePagesRef.current.delete(id);
+    pendingReads.current.delete(id);
+    if (isStoredCaseId(activeCaseIdRef.current)) {
+      const caseId = activeCaseIdRef.current;
+      void fetch(`/api/case-uploads?caseId=${encodeURIComponent(caseId)}&fileId=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }).catch(() => undefined);
+    }
+    setUploadDownloadError("");
+    setOpenUploadId((current) => (current === id ? null : current));
+    setActiveSnippet((current) =>
+      current?.id === id && current.sourceType === "sagsdokument" ? null : current
+    );
+    void deleteCaseFile(id).catch(() => undefined);
   };
 
   const setSourcePrimary = (id: string, primary: boolean) => {
@@ -959,24 +1184,24 @@ export function CaseWorkspace({
     }, 2000);
   };
 
-  const showUploadedSource = (file: CaseDocument, role: string) => {
-    setActiveSnippet({
-      id: file.id,
-      title: file.name,
-      citation: "",
-      lawSection: role,
-      date: "",
-      textSnippet: uploadedPreview(file, fileTextRef.current.get(file.id)),
-      pdfUrl: "",
-      pdfFileName: file.name,
-      hasOriginal: true,
-      relevanceScore: 0,
-      sourceType: "sagsdokument",
-    });
-    setSourceExpanded(false);
-    setOriginalError("");
-    setRightPanelTab("kilde");
+  const openUploadedSource = (id: string) => {
+    setUploadDownloadError("");
+    setOpenUploadId(id);
     setLeftPanelTab("kilder");
+  };
+
+  const downloadUploadedFile = async (file: CaseDocument) => {
+    setUploadDownloadError("");
+    try {
+      const stored = fileBytesRef.current.get(file.id) || (await loadCaseFile(file.id));
+      if (!stored) {
+        setUploadDownloadError("Filen kunne ikke hentes.");
+        return;
+      }
+      downloadBlob(stored, stored.name || file.name);
+    } catch {
+      setUploadDownloadError("Filen kunne ikke hentes.");
+    }
   };
 
   useEffect(() => {
@@ -1080,13 +1305,22 @@ export function CaseWorkspace({
   const chooseFeedback = (msgId: string, vote: "up" | "down") => {
     if (feedbackState[msgId] === "sent" || feedbackState[msgId] === "sending") return;
     setFeedbackVote((prev) => ({ ...prev, [msgId]: vote }));
-    if (feedbackOpenId !== msgId) setFeedbackNote("");
+    if (feedbackOpenId !== msgId) {
+      setFeedbackNote("");
+      setFeedbackFault("");
+      setFeedbackExpected("");
+    } else if (feedbackVote[msgId] !== vote) {
+      setFeedbackFault("");
+      setFeedbackExpected("");
+    }
     setFeedbackOpenId(msgId);
   };
 
   const sendFeedback = async (msg: ChatMessage) => {
     const vote = feedbackVote[msg.id];
     if (!vote || feedbackState[msg.id] === "sending") return;
+    const expectedText = feedbackExpected.trim() || feedbackNote.trim();
+    if (vote === "down" && (!feedbackFault || !expectedText)) return;
     const index = messages.findIndex((item) => item.id === msg.id);
     let question = "";
     for (let i = index - 1; i >= 0; i -= 1) {
@@ -1102,7 +1336,10 @@ export function CaseWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           vote,
-          comment: feedbackNote,
+          comment: vote === "up" ? feedbackNote.trim() : feedbackExpected.trim() ? feedbackNote.trim() : "",
+          fault: vote === "down" ? feedbackFault : "",
+          expected: vote === "down" ? expectedText : "",
+          omittedSources: vote === "down" && feedbackFault === "source" ? msg.omittedSources || [] : [],
           question,
           answer: msg.text,
           themes: selectedThemes.map((id) => AVAILABLE_THEMES.find((theme) => theme.id === id)?.name || id),
@@ -1131,6 +1368,11 @@ export function CaseWorkspace({
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, [downloadMenuId]);
+
+  const openedUpload =
+    (openUploadId && primaryFile?.id === openUploadId && primaryFile) ||
+    supplementaryFiles.find((file) => file.id === openUploadId) ||
+    null;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#F7FAFA] text-slate-800">
@@ -1228,41 +1470,114 @@ export function CaseWorkspace({
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto">
-            {leftPanelTab === "kilder" ? (
+          <div className={`min-h-0 flex-1 ${openedUpload && leftPanelTab === "kilder" ? "flex flex-col overflow-hidden" : "overflow-y-auto"}`}>
+            {leftPanelTab === "kilder" && openedUpload ? (
+              <div className="flex min-h-0 flex-1 flex-col" data-upload-reader={openedUpload.id}>
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2">
+                  <button
+                    type="button"
+                    data-upload-collapse
+                    onClick={() => {
+                      setUploadDownloadError("");
+                      setOpenUploadId(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F382C] hover:underline"
+                  >
+                    <ChevronUp className="h-4 w-4 shrink-0" />
+                    <span>Sammenklap</span>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      data-upload-delete
+                      onClick={() => removeUploadedSource(openedUpload.id)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-red-700 bg-white px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>Slet kilde</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-upload-download
+                      onClick={() => void downloadUploadedFile(openedUpload)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[#0F382C] bg-white px-2 py-1 text-xs font-semibold text-[#0F382C] hover:bg-emerald-50"
+                    >
+                      <Download className="h-3.5 w-3.5 shrink-0" />
+                      <span>Download</span>
+                    </button>
+                  </div>
+                </div>
+                {uploadDownloadError ? (
+                  <p className="shrink-0 px-3 py-1.5 text-[10px] text-amber-800">{uploadDownloadError}</p>
+                ) : null}
+                <h2 className="shrink-0 break-words px-4 pt-4 text-sm font-bold leading-snug text-slate-900">
+                  {openedUpload.name}
+                </h2>
+                <div className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words px-4 py-3 text-xs leading-relaxed text-slate-800">
+                  {uploadedPreview(openedUpload, fileTextRef.current.get(openedUpload.id))}
+                </div>
+              </div>
+            ) : leftPanelTab === "kilder" ? (
               <div className="space-y-3 p-4">
-                <label
-                  htmlFor="mvai-source-file"
+                <button
+                  type="button"
                   data-upload="source"
-                  className="relative flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-[#0F382C] bg-white px-3 py-2 text-xs font-bold text-[#0F382C] hover:bg-emerald-50"
+                  onClick={openUploadGate}
+                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-[#0F382C] bg-white px-3 py-2 text-xs font-bold text-[#0F382C] hover:bg-emerald-50"
                 >
                   <Upload className="h-3.5 w-3.5 shrink-0 text-[#2E8B57]" />
                   <span>Upload kilde</span>
-                  <input
-                    id="mvai-source-file"
-                    type="file"
-                    multiple
-                    accept=".pdf,.doc,.docx,.odt,.txt,.rtf,application/pdf"
-                    className="absolute h-px w-px overflow-hidden opacity-0"
-                    onChange={handleSourcesSelected}
-                  />
-                </label>
+                </button>
+                <input
+                  ref={sourceInputRef}
+                  id="mvai-source-file"
+                  type="file"
+                  multiple
+                  accept=".pdf,.doc,.docx,.odt,.txt,.rtf,application/pdf"
+                  className="hidden"
+                  onChange={handleSourcesSelected}
+                />
                 {primaryFile || supplementaryFiles.length > 0 ? (
                   <div className="space-y-2">
                     {[
                       ...(primaryFile ? [{ file: primaryFile, primary: true }] : []),
                       ...supplementaryFiles.map((file) => ({ file, primary: false })),
                     ].map(({ file, primary }) => (
-                      <UploadedSourceRow
-                        key={file.id}
-                        fileId={file.id}
-                        name={file.name}
-                        included={file.included}
-                        primary={primary}
-                        onToggle={() => toggleUploadedFile(file.id)}
-                        onTogglePrimary={(next) => setSourcePrimary(file.id, next)}
-                        onView={() => showUploadedSource(file, primary ? "Primært dokument" : "Sagsdokument")}
-                      />
+                      <div key={file.id} className="space-y-1">
+                        <UploadedSourceRow
+                          fileId={file.id}
+                          name={file.name}
+                          included={file.included}
+                          primary={primary}
+                          onToggle={() => toggleUploadedFile(file.id)}
+                          onTogglePrimary={(next) => setSourcePrimary(file.id, next)}
+                          onView={() => openUploadedSource(file.id)}
+                        />
+                        {file.personalData ? (
+                          <div className="rounded-md border border-amber-300 bg-amber-50 px-2 py-2 text-[11px] leading-snug text-amber-950">
+                            <p>
+                              Filen ser ud til at indeholde {file.personalData}. Den er ikke taget med i sagen, før du
+                              vælger at fortsætte. Kontrollen fanger ikke navne og adresser.
+                            </p>
+                            <div className="mt-2 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => acceptPersonalData(file.id)}
+                                className="rounded-md border border-amber-800 bg-white px-2 py-1 font-semibold text-amber-950 hover:bg-amber-100"
+                              >
+                                Fortsæt alligevel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeUploadedSource(file.id)}
+                                className="rounded-md border border-red-700 bg-white px-2 py-1 font-semibold text-red-700 hover:bg-red-50"
+                              >
+                                Fjern filen
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
                     ))}
                   </div>
                 ) : (
@@ -1279,41 +1594,36 @@ export function CaseWorkspace({
                     <span className="text-xs font-semibold text-slate-500">{selectedThemes.length}/3 aktive</span>
                   </div>
                   <p className="mb-3 text-[11px] text-slate-500">Aktivér de fagområder, sagen handler om.</p>
-                  <div className="space-y-4">
-                    {THEME_CATEGORIES.map((category) => (
-                      <div key={category.id} className="space-y-2">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{category.name}</p>
-                        {AVAILABLE_THEMES.filter((theme) => theme.category === category.id).map((theme) => {
-                          const isChecked = selectedThemes.includes(theme.id);
-                          return (
-                            <div
-                              key={theme.id}
-                              onClick={(event) => {
-                                if ((event.target as HTMLElement).tagName === "INPUT") return;
-                                handleToggleTheme(theme.id);
-                              }}
-                              data-theme={theme.id}
-                              className={`flex cursor-pointer items-center gap-2.5 rounded-lg border p-2.5 text-xs transition-all ${
-                                isChecked
-                                  ? "border-emerald-600/40 bg-white text-slate-900 shadow-2xs"
-                                  : "border-slate-200 bg-white/60 text-slate-600 hover:bg-white"
-                              }`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onClick={(event) => event.stopPropagation()}
-                                onChange={() => handleToggleTheme(theme.id)}
-                                className="rounded border-slate-300 text-[#0F382C] focus:ring-[#0F382C]"
-                              />
-                              <span className={`font-semibold ${isChecked ? "text-[#0F382C]" : "text-slate-700"}`}>
-                                {theme.name}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ))}
+                  <div className="space-y-2">
+                    {AVAILABLE_THEMES.map((theme) => {
+                      const isChecked = selectedThemes.includes(theme.id);
+                      return (
+                        <div
+                          key={theme.id}
+                          onClick={(event) => {
+                            if ((event.target as HTMLElement).tagName === "INPUT") return;
+                            handleToggleTheme(theme.id);
+                          }}
+                          data-theme={theme.id}
+                          className={`flex cursor-pointer items-center gap-2.5 rounded-lg border p-2.5 text-xs transition-all ${
+                            isChecked
+                              ? "border-emerald-600/40 bg-white text-slate-900 shadow-2xs"
+                              : "border-slate-200 bg-white/60 text-slate-600 hover:bg-white"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onClick={(event) => event.stopPropagation()}
+                            onChange={() => handleToggleTheme(theme.id)}
+                            className="rounded border-slate-300 text-[#0F382C] focus:ring-[#0F382C]"
+                          />
+                          <span className={`font-semibold ${isChecked ? "text-[#0F382C]" : "text-slate-700"}`}>
+                            {theme.name}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -1479,18 +1789,48 @@ export function CaseWorkspace({
                       </div>
                       {feedbackOpenId === msg.id && feedbackState[msg.id] !== "sent" && (
                         <form
-                          className="mt-2 rounded-lg border border-slate-200 bg-white p-2"
+                          ref={feedbackFormRef}
+                          className="mt-2 scroll-mb-3 rounded-lg border border-slate-200 bg-white p-2"
                           onSubmit={(event) => {
                             event.preventDefault();
                             void sendFeedback(msg);
                           }}
                         >
+                          {feedbackVote[msg.id] === "down" && (
+                            <fieldset className="mb-2 space-y-1.5">
+                              <legend className="text-[11px] font-semibold text-slate-800">Hvilken fejl er det?</legend>
+                              {ANSWER_FAULTS.map((fault) => (
+                                <label key={fault.id} className="flex items-start gap-2 text-[11px] leading-snug text-slate-700">
+                                  <input
+                                    type="radio"
+                                    name={`feedback-fault-${msg.id}`}
+                                    value={fault.id}
+                                    checked={feedbackFault === fault.id}
+                                    onChange={() => setFeedbackFault(fault.id)}
+                                    className="mt-0.5 accent-[#0F382C]"
+                                  />
+                                  <span>{fault.label}</span>
+                                </label>
+                              ))}
+                              <label className="mt-1 block text-[11px] font-semibold text-slate-800">
+                                Hvad skulle svaret have sagt?
+                                <textarea
+                                  rows={2}
+                                  maxLength={1000}
+                                  value={feedbackExpected}
+                                  onChange={(event) => setFeedbackExpected(event.target.value)}
+                                  placeholder="Skriv, hvad svaret skulle have sagt"
+                                  className="mt-1 w-full resize-none rounded border border-slate-200 px-2 py-1 text-xs font-normal text-slate-800 placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
+                                />
+                              </label>
+                            </fieldset>
+                          )}
                           <textarea
                             rows={2}
                             maxLength={200}
                             value={feedbackNote}
                             onChange={(event) => setFeedbackNote(event.target.value)}
-                            placeholder="Kort bemærkning"
+                            placeholder="Kort bemærkning, valgfri"
                             className="w-full resize-none rounded border border-slate-200 px-2 py-1 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
                           />
                           <div className="mt-1.5 flex items-center justify-between gap-2">
@@ -1499,8 +1839,12 @@ export function CaseWorkspace({
                             </span>
                             <button
                               type="submit"
-                              disabled={feedbackState[msg.id] === "sending"}
-                              className="rounded bg-[#0F382C] px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-40 cursor-pointer"
+                              disabled={
+                                feedbackState[msg.id] === "sending" ||
+                                (feedbackVote[msg.id] === "down" &&
+                                  (!feedbackFault || !(feedbackExpected.trim() || feedbackNote.trim())))
+                              }
+                              className="rounded bg-[#0F382C] px-2.5 py-1 text-[11px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                             >
                               {feedbackState[msg.id] === "sending" ? "Sender..." : "Send"}
                             </button>
@@ -1521,9 +1865,18 @@ export function CaseWorkspace({
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0F382C] text-white">
                   <Sparkles className="w-4 h-4 text-emerald-300 animate-spin" />
                 </div>
-                <div className="rounded-xl p-4 text-xs bg-[#F7FAFA] border border-slate-200 text-slate-600 flex items-center gap-2">
+                <div className="rounded-xl p-4 text-xs bg-[#F7FAFA] border border-slate-200 text-slate-600 flex items-center gap-3">
                   <span className="flex h-2 w-2 rounded-full bg-[#2E8B57] animate-pulse" />
                   <span>Arbejder...</span>
+                  <button
+                    type="button"
+                    data-stop-answer
+                    onClick={stopThinking}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    Stop
+                  </button>
                 </div>
               </div>
             )}
@@ -1534,6 +1887,7 @@ export function CaseWorkspace({
             <form onSubmit={handleSendMessage} className="max-w-4xl mx-auto">
               <div className="relative rounded-xl border border-slate-300 bg-white shadow-xs focus-within:border-[#0F382C] focus-within:ring-1 focus-within:ring-[#0F382C]">
                 <textarea
+                  ref={promptRef}
                   rows={3}
                   value={inputPrompt}
                   onChange={(e) => setInputPrompt(e.target.value)}
@@ -1571,19 +1925,32 @@ export function CaseWorkspace({
                     >
                       <WandSparkles className={`w-3.5 h-3.5 ${enhancing ? "animate-spin" : ""}`} />
                     </button>
-                    <button
-                      type="submit"
-                      disabled={!inputPrompt.trim() || isAnalyzing}
-                      title="Send forespørgsel"
-                      aria-label="Send forespørgsel"
-                      className={`inline-flex items-center justify-center rounded-full p-2 transition-all cursor-pointer ${
-                        inputPrompt.trim() && !isAnalyzing
-                          ? "bg-slate-900 text-white hover:bg-slate-800"
-                          : "bg-slate-100 text-slate-400 cursor-not-allowed"
-                      }`}
-                    >
-                      <ArrowUp className="h-5 w-5" />
-                    </button>
+                    {isAnalyzing ? (
+                      <button
+                        type="button"
+                        data-stop-answer
+                        onClick={stopThinking}
+                        title="Stop"
+                        aria-label="Stop"
+                        className="inline-flex items-center justify-center rounded-full bg-slate-900 p-2 text-white hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Square className="h-4 w-4 fill-current" />
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        disabled={!inputPrompt.trim()}
+                        title="Send forespørgsel"
+                        aria-label="Send forespørgsel"
+                        className={`inline-flex items-center justify-center rounded-full p-2 transition-all cursor-pointer ${
+                          inputPrompt.trim()
+                            ? "bg-slate-900 text-white hover:bg-slate-800"
+                            : "bg-slate-100 text-slate-400 cursor-not-allowed"
+                        }`}
+                      >
+                        <ArrowUp className="h-5 w-5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1883,6 +2250,47 @@ export function CaseWorkspace({
                 className="rounded-md bg-[#0F382C] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#14493a] cursor-pointer"
               >
                 Indsæt i chat
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {uploadGateOpen && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/40 p-4">
+          <form
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-4 shadow-xl"
+            onSubmit={(event) => {
+              event.preventDefault();
+              confirmUploadGate();
+            }}
+          >
+            <h2 className="text-sm font-bold text-slate-900">Bekræft før upload</h2>
+            <label className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-slate-800">
+              <input
+                type="checkbox"
+                checked={uploadChecked}
+                onChange={(event) => setUploadChecked(event.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[#0F382C]"
+              />
+              <span>
+                Jeg bekræfter, at dokumentet enten er anonymiseret, eller at myndigheden har behandlingshjemmel til at
+                behandle eventuelle personoplysninger i sagsakten.
+              </span>
+            </label>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setUploadGateOpen(false)}
+                className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Annuller
+              </button>
+              <button
+                type="submit"
+                disabled={!uploadChecked}
+                className="rounded-md bg-[#0F382C] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#14493a] disabled:cursor-not-allowed disabled:bg-slate-300"
+              >
+                Vælg fil
               </button>
             </div>
           </form>

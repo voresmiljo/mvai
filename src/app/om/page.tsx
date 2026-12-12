@@ -5,7 +5,7 @@ import { Mail, ArrowRight } from "lucide-react";
 export const metadata = {
   title: "Om MVAI.dk",
   description:
-    "Formålet med Miljøvurderingsvejen, brugerfladen, kvalitetssikringen og hvordan kildevalget påvirker præcisionen.",
+    "Formålet med Miljøvurderingsvejen, brugerfladen, kvalitetssikringen, tilbagemelding på svar og hvordan kildevalget påvirker præcisionen.",
 };
 
 export default function AboutPage() {
@@ -18,23 +18,11 @@ export default function AboutPage() {
           <section className="space-y-3">
             <h2 className="text-xl font-bold text-slate-900">Formål</h2>
             <p className="text-sm leading-relaxed text-slate-700">
-              Formålet med Miljøvurderingsvejen (MVAI) er at styrke kvaliteten, overblikket og gennemskueligheden i arbejdet med miljøvurderinger. Platformen gør det muligt hurtigt, objektivt og præcist at holde sagsdokumenter op mod det gældende retsgrundlag, officielle vejledninger og relevant klagenævnspraksis. Ved altid at forankre analyserne direkte i et fagligt kurateret kildekorpus sikres det, at besvarelserne er juridisk underbyggede, sporbare og fri for opdigtede antagelser.
+              Formålet med Miljøvurderingsvejen (MVAI) er at styrke kvaliteten, overblikket og gennemskueligheden i arbejdet med miljøvurderinger. Her kan sagsdokumenter holdes op mod det gældende retsgrundlag, de officielle vejledninger og relevant klagenævnspraksis.
             </p>
-          </section>
-
-          <section className="rounded-2xl border-2 border-[#0F382C] bg-white p-6 space-y-3">
-            <h2 className="text-xl font-bold text-slate-900">De 3 gyldne regler for spørgsmål på MVAI.dk</h2>
-            <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-700">
-              <li>
-                <span className="font-semibold text-slate-900">Vær specifik på art og lovhjemmel:</span> Spørg om &quot;bilag IV-flagermus og artikel 12&quot; i stedet for blot &quot;hvad med dyrene?&quot;.
-              </li>
-              <li>
-                <span className="font-semibold text-slate-900">Angiv det ønskede output-format:</span> Præciser om du ønsker et &quot;3-punkts resumé til et byrådsnotat&quot; eller en &quot;juridisk tjekliste til en VVM-screening&quot;.
-              </li>
-              <li>
-                <span className="font-semibold text-slate-900">Tag ét emne ad gangen:</span> Stil fokuserede spørgsmål frem for at blande støj, Natura 2000 og bilag IV sammen i én lang sætning.
-              </li>
-            </ol>
+            <p className="text-sm leading-relaxed text-slate-700">
+              Besvarelsen skrives ud fra uddrag i et bibliotek, som fagpersoner har læst og godkendt. En henvisning bliver stående, når det, sætningen påstår, kan findes i uddraget. Modellen kan stadig finde på noget, kilderne ikke siger. Svaret er derfor et arbejdsgrundlag, som kan åbnes og kontrolleres. Det er ikke en garanti mod opdigtede antagelser, og det træffer ikke afgørelsen.
+            </p>
           </section>
 
           <section className="space-y-3">
@@ -44,7 +32,7 @@ export default function AboutPage() {
             </p>
             <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-700">
               <li>
-                <span className="font-semibold text-slate-900">Sagsdokumenter (som bruger selv uploader):</span> Enhver analyse tager udgangspunkt i et <span className="font-semibold text-slate-900">primært dokument</span> — f.eks. et planudkast, en miljørapport, en afgørelse eller en screeningsansøgning. Dette kan suppleres af <span className="font-semibold text-slate-900">sekundære dokumenter</span>, som giver ekstra kontekst eller skal sammenholdes med primærdokumentet.
+                <span className="font-semibold text-slate-900">Sagsdokumenter (som bruger selv uploader):</span> Brugeren kan lægge egne sagsakter på sagen, f.eks. et planudkast, en miljørapport, en afgørelse eller en screeningsansøgning. Én fil kan markeres som <span className="font-semibold text-slate-900">primær</span>. De øvrige supplerer den. Spørgsmål kan også stilles alene ud fra grundmappen og temamapperne.
               </li>
               <li>
                 <span className="font-semibold text-slate-900">Grundmappe:</span> Er altid aktiv som det juridiske fundament. Den indeholder miljøvurderingsloven, gældende bekendtgørelser og de overordnede officielle vejledninger.
@@ -65,7 +53,7 @@ export default function AboutPage() {
                 <span className="font-semibold text-slate-900">Faglig kuratering:</span> Alle dokumenter i det fælles arkiv er udvalgt og kvalitetssikret af fagpersoner med specialistuddannelse inden for miljøvurdering. Et dokument inkluderes først i grundmappen eller temamapperne, når det er gennemlæst og godkendt.
               </li>
               <li>
-                <span className="font-semibold text-slate-900">Fuld fortrolighed:</span> Primære og sekundære dokumenter, som brugeren lægger på en specifik sag, forbliver fortrolige og tilknyttet den enkelte sag. De blandes aldrig ind i det fælles arkiv og anvendes <span className="font-semibold text-slate-900">ikke</span> til at træne AI-modeller.
+                <span className="font-semibold text-slate-900">Fuld fortrolighed:</span> Primære og sekundære dokumenter, som brugeren lægger på en specifik sag, forbliver fortrolige og tilknyttet den enkelte sag. De blandes aldrig ind i det fælles arkiv og anvendes <span className="font-semibold text-slate-900">ikke</span> til at træne AI-modeller. Før en fil vælges, bekræfter brugeren, at dokumentet er anonymiseret, eller at myndigheden har behandlingshjemmel. Programmet advarer, hvis teksten indeholder et CPR-nummer, en e-mailadresse eller et telefonnummer. Kontrollen fanger ikke navne og adresser.
               </li>
             </ul>
           </section>
@@ -74,10 +62,33 @@ export default function AboutPage() {
             <h2 className="text-xl font-bold text-slate-900">Kildeomfang og præcision</h2>
             <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-700">
               <li>
-                <span className="font-semibold text-slate-900">Fokuseret kildevalg:</span> Analysens præcision er højest, når kildegrundlaget er skarpt afgrænset. Grundmappen udgør altid det faste fundament, mens hver tilvalgt temamappe tilføjer et specifikt fagområde. Aktivering af mere end tre temamapper ad gangen gør søgningen bredere, hvilket kan øge usikkerheden, da kilderne berører mange forskellige faglige emner.
+                <span className="font-semibold text-slate-900">Fokuseret kildevalg:</span> Analysens præcision er højest, når kildegrundlaget er skarpt afgrænset. Grundmappen er altid med. Der kan vælges op til tre temamapper ad gangen, så søgningen holder sig til de fagområder, sagen handler om.
               </li>
               <li>
                 <span className="font-semibold text-slate-900">Inddragelse af egne dokumenter:</span> Brugerens egne oprettede dokumenter og producerede notater indgår kun i analysen, når de aktivt er slået til på sagen. Da egne dokumenter har en anden karakter end de officielle retskilder i arkivet, anbefales det at holde kildevalget så præcist som muligt for at opnå de mest entydige analyser.
+              </li>
+            </ul>
+          </section>
+
+          <section className="space-y-3">
+            <h2 className="text-xl font-bold text-slate-900">Tilbagemelding</h2>
+            <p className="text-sm leading-relaxed text-slate-700">
+              Under hvert svar kan brugeren sætte tommel op eller tommel ned. Meldingen sendes til kontakt@mvai.dk og kan sendes, når brugeren er logget ind. Spørgsmålet, svaret og de kilder, svaret henviser til, følger med.
+            </p>
+            <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-700">
+              <li>
+                <span className="font-semibold text-slate-900">Tommel op:</span> Brugeren kan skrive en kort bemærkning. Bemærkningen er valgfri.
+              </li>
+              <li>
+                <span className="font-semibold text-slate-900">Tommel ned:</span> Brugeren vælger én fejl og skriver, hvad svaret skulle have sagt. En kort bemærkning kan tilføjes. Fejlene er:
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  <li>Sætningen stemmer ikke med det uddrag, kilden åbner.</li>
+                  <li>Oplysningen står i den uploadede fil, men ikke i de uddrag, svaret bygger på.</li>
+                  <li>Den lov, vejledning eller kendelse, svaret skulle bruge, er ikke blandt kilderne.</li>
+                </ul>
+              </li>
+              <li>
+                <span className="font-semibold text-slate-900">Kilder, der ikke kom med:</span> Vælger brugeren den sidste fejl, følger de uddrag, som søgningen fandt, men som ikke blev brugt i svaret, med i mailen. Listen vises ikke under svaret.
               </li>
             </ul>
           </section>

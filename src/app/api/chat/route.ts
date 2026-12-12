@@ -1,10 +1,16 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
+import { caseActSources, type CaseUploadFile } from "@/lib/caseUploadIndex";
+import { guardCitations } from "@/lib/citationGuard";
+import type { DocumentPage } from "@/lib/documentText";
+import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
 import { archiveAnswer, withSearchCoverage } from "@/lib/sourceInquiry";
 import { asksToCreateOutput, resumeText } from "@/lib/outputSave";
 import { THEME_FOLDERS } from "@/lib/themeFolders";
 import { searchSupabaseLegalSources } from "@/lib/vectorSearch";
+
+export const maxDuration = 300;
 
 export function renumberCitations<T>(text: string, sources: T[]): { text: string; sources: T[] } {
   const order: number[] = [];
@@ -27,6 +33,62 @@ export function renumberCitations<T>(text: string, sources: T[]): { text: string
   return { text: nextText, sources: [...cited, ...rest] };
 }
 
+const CLOSING_FLUFF =
+  /^(?:hvis der er (?:noget )?andet\b|sig (?:endelig |gerne )?til(?:,\s*|\s+)hvis\b|håber (?:det|dette)\b|jeg håber\b|lad mig vide\b|du er velkommen\b|spørg (?:endelig|bare|gerne)\b|bare sig til\b|er der (?:ellers )?andet\b|ræk (?:endelig )?ud\b|jeg står klar\b)/i;
+
+const MONTH =
+  /^(?:januar|februar|marts|april|maj|juni|juli|august|september|oktober|november|december)\b/i;
+
+export function shapeReply(text: string): string {
+  return dropClosingFluff(explicitListNumbers(text));
+}
+
+function explicitListNumbers(text: string): string {
+  const lines = text.split("\n");
+  const stack: { indent: number; next: number }[] = [];
+  return lines
+    .map((line) => {
+      const match = line.match(/^(\s*)(\d+)([.)])(\s+)(.*)$/);
+      if (!match) {
+        if (line.trim() && !/^\s{2,}\S/.test(line)) stack.length = 0;
+        return line;
+      }
+      if (MONTH.test(match[5])) return line;
+      const indent = match[1].length;
+      while (stack.length && stack[stack.length - 1].indent > indent) stack.pop();
+      let frame = stack[stack.length - 1];
+      if (!frame || frame.indent !== indent) {
+        frame = { indent, next: 0 };
+        stack.push(frame);
+      }
+      frame.next += 1;
+      return `${match[1]}${frame.next}${match[3]}${match[4]}${match[5]}`;
+    })
+    .join("\n");
+}
+
+function dropClosingFluff(text: string): string {
+  const parts = text.trim().split(/\n{2,}/);
+  while (parts.length) {
+    const sentences = parts[parts.length - 1].split(/(?<=[.!?])\s+/);
+    let removed = false;
+    while (sentences.length) {
+      const last = sentences[sentences.length - 1].trim();
+      if (!last || last.length > 180 || !CLOSING_FLUFF.test(last)) break;
+      sentences.pop();
+      removed = true;
+    }
+    const kept = sentences.join(" ").trim();
+    if (!removed) break;
+    if (kept) {
+      parts[parts.length - 1] = kept;
+      break;
+    }
+    parts.pop();
+  }
+  return parts.join("\n\n").trim();
+}
+
 export function colleagueReply(message: string, text: string): string {
   const pastedQuestion = /\bskriver\b|\bspørger\b|e-mail|korrespondance/i.test(message);
   if (!pastedQuestion) return text;
@@ -39,31 +101,51 @@ interface RequestBody {
   themes: string[];
   caseTitle?: string;
   caseNumber?: string;
+  caseId?: string;
   primaryFile?: unknown;
   supplementaryFiles?: unknown;
   history?: Array<{ sender: "user" | "ai"; text: string }>;
   output?: Array<{ id?: string; title?: string; content?: string; date?: string }>;
 }
 
-function uploadedDocument(value: unknown): { name: string; text: string } | null {
-  if (typeof value === "string" && value.trim()) return { name: value.trim().slice(0, 180), text: "" };
+function uploadPages(value: unknown): DocumentPage[] {
+  if (!Array.isArray(value)) return [];
+  const pages: DocumentPage[] = [];
+  for (const item of value.slice(0, 80)) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as { page?: unknown; text?: unknown };
+    const text = typeof row.text === "string" ? row.text.replace(/\u0000/g, "").trim().slice(0, 8000) : "";
+    if (!text) continue;
+    const page =
+      typeof row.page === "number" && Number.isInteger(row.page) && row.page > 0 && row.page < 5000
+        ? row.page
+        : null;
+    pages.push({ page, text });
+  }
+  return pages;
+}
+
+function uploadedDocument(value: unknown): { id: string; name: string; text: string; pages: DocumentPage[] } | null {
+  if (typeof value === "string" && value.trim()) {
+    return { id: "", name: value.trim().slice(0, 180), text: "", pages: [] };
+  }
   if (!value || typeof value !== "object") return null;
-  const row = value as { name?: unknown; text?: unknown };
+  const row = value as { id?: unknown; name?: unknown; text?: unknown; pages?: unknown };
   if (typeof row.name !== "string" || !row.name.trim()) return null;
+  const text = typeof row.text === "string" ? row.text.replace(/\u0000/g, "").trim().slice(0, 24000) : "";
+  const pages = uploadPages(row.pages);
   return {
+    id: typeof row.id === "string" ? row.id.trim().slice(0, 80) : "",
     name: row.name.trim().slice(0, 180),
-    text: typeof row.text === "string" ? row.text.replace(/\u0000/g, "").trim().slice(0, 24000) : "",
+    text,
+    pages: pages.length ? pages : text ? [{ page: null, text }] : [],
   };
 }
 
-function presentReply(message: string, text: string, themes: string[]): string {
-  if (asksToCreateOutput(message)) return resumeText(text);
-  return withSearchCoverage(text, themes);
-}
-
-function documentContext(name: string, text: string): string {
-  if (!text) return `Dokument: ${name}\nIndhold: ikke medsendt. Opfind ikke dokumentets indhold.`;
-  return `Dokument: ${name}\nIndhold:\n${text}`;
+function presentReply(message: string, text: string, themes: string[], uploads: string[]): string {
+  const shaped = shapeReply(text);
+  if (asksToCreateOutput(message)) return resumeText(shaped);
+  return withSearchCoverage(shaped, themes, uploads, message);
 }
 
 export async function POST(req: Request) {
@@ -75,6 +157,7 @@ export async function POST(req: Request) {
       themes = [],
       caseTitle,
       caseNumber,
+      caseId = "",
       primaryFile: primaryFileRaw,
       supplementaryFiles: supplementaryFilesRaw = [],
       history = [],
@@ -133,18 +216,17 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     const primaryFile = uploadedDocument(primaryFileRaw);
     const supplementaryFiles = (Array.isArray(supplementaryFilesRaw) ? supplementaryFilesRaw : [])
       .map(uploadedDocument)
-      .filter((item): item is { name: string; text: string } => item !== null)
-      .slice(0, 8);
-    const fileBlocks = [
-      primaryFile
-        ? `Primært dokument:\n${documentContext(primaryFile.name, primaryFile.text)}\nDet primære dokument er det dokument, sagen handler om. Det kan være et udkast, en miljørapport, en afgørelse eller et andet dokument, der skal vurderes, også når formålet er at skrive en klage.`
-        : "Der er ikke uploadet et primært dokument. Nævn ikke det manglende dokument, medmindre brugeren spørger til sagens dokumenter.",
-      supplementaryFiles.length
-        ? `Sekundære dokumenter:\n${supplementaryFiles.map((file) => documentContext(file.name, file.text)).join("\n\n")}\nSekundære dokumenter er materiale, sagen skal sammenholdes med.`
-        : "Sekundære dokumenter: ingen.",
-      "Under hvert dokument står først navnet og derefter indholdet. Indholdet er filens tekst, ikke et nyt dokument. Sig aldrig, at du ikke kan læse eller tilgå uploadede filer. Hvis brugeren spørger, om du kan læse sagsakten, og indholdet er med, så svar sådan: Ja, jeg kan se sagsakten [dokumentnavn]. Dokumentet omhandler [kort resumé af indholdet]. Hvilke specifikke juridiske eller miljøfaglige forhold ønsker du belyst? Resuméet må kun bruge det medsendte indhold. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre indholdet selv er det lovdefinerede dokument. Sagens titel er kun en overskrift. Hvis brugerens ord indgår i et dokuments indhold, også som del af et længere navn, er emnet fundet. Svar ud fra det indhold.",
+      .filter((item): item is NonNullable<ReturnType<typeof uploadedDocument>> => item !== null)
+      .slice(0, 24);
+    const uploadFiles: CaseUploadFile[] = [
+      ...(primaryFile ? [{ id: primaryFile.id || primaryFile.name, name: primaryFile.name, pages: primaryFile.pages }] : []),
+      ...supplementaryFiles.map((file) => ({ id: file.id || file.name, name: file.name, pages: file.pages })),
     ];
-    const fileContext = fileBlocks.join("\n\n");
+    const uploadNames = uploadFiles.map((file) => file.name);
+    const uploadLabels = uploadFiles.map((file, index) => (index === 0 && primaryFile ? `${file.name} (primær)` : file.name));
+    const fileContext = uploadLabels.length
+      ? `Afkrydsede sagsakter: ${uploadLabels.join(", ")}.\nUddragene står i kildelisten som SAGSAKT med dokumentnavn og sidetal. Brug uddraget fra den fil, spørgsmålet gælder. En anden afkrydset fil må ikke træde i stedet. Henvis med kildens nummer. Nævn et sidetal kun når afsnittet har et. Sig aldrig, at du ikke kan læse en afkrydset sagsakt. Hvis brugeren spørger, om du kan læse sagsakten, så svar ud fra uddragene: Ja, jeg kan se sagsakten [dokumentnavn]. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre uddraget selv er det lovdefinerede dokument. Sagens titel er kun en overskrift.`
+      : "Der er ikke afkrydset en sagsakt. Nævn ikke et manglende dokument, medmindre brugeren spørger til sagens dokumenter.";
     const dialogue = history
       .slice(-20)
       .filter((item) => item && (item.sender === "user" || item.sender === "ai") && typeof item.text === "string" && item.text.trim())
@@ -153,8 +235,23 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       .slice(0, 12000);
 
     // Hent retskilder via semantisk vektorsøgning i Supabase
-    // Når databasen er tom, er retrievedSources tom, og Claude svarer ud fra de reelle forhold jf. prompten
-    const retrievedSources = (await searchSupabaseLegalSources(message, scope, themes)).slice(0, 5);
+    // Finder søgningen ingen chunks, sendes ingen retskilder med, og svaret må ikke bygge på love, der kun står i instruksen.
+    const modelSignal = () => AbortSignal.any([req.signal, AbortSignal.timeout(MODEL_WAIT_MS)]);
+    const foundSources = await searchSupabaseLegalSources(message, scope, themes, req.signal);
+    const retrievedSources = foundSources.sources.slice(0, 5);
+    const omittedSources = foundSources.omitted.slice(0, 10).map((source) => ({
+      title: source.title,
+      citation: source.citation,
+    }));
+    if (req.signal.aborted) return new Response(null, { status: 499 });
+    const uploadSources = (
+      await caseActSources({
+        question: message,
+        caseId: typeof caseId === "string" ? caseId : "",
+        files: uploadFiles,
+      })
+    ).slice(0, 12);
+    if (req.signal.aborted) return new Response(null, { status: 499 });
     const outputSlots = Math.max(0, 8 - retrievedSources.length);
     const savedOutput = (Array.isArray(output) ? output : [])
       .filter((item) => item && typeof item.title === "string" && typeof item.content === "string" && item.content.trim())
@@ -170,18 +267,29 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
         pdfFileName: "",
         hasOriginal: false,
         relevanceScore: 100,
+        sourceType: "",
       }));
-    const sources = [...savedOutput, ...retrievedSources];
+    const citedMaterial = [...retrievedSources, ...uploadSources];
+    const sources = [...savedOutput, ...citedMaterial];
 
     const sourceNumber = (item: (typeof sources)[number]) => sources.indexOf(item) + 1;
     const formatSource = (item: (typeof sources)[number]) => {
-      const kind = item.citation.startsWith("Output:") ? "GEMT OUTPUT" : "RETSKILDE";
+      const kind = item.citation.startsWith("Output:")
+        ? "GEMT OUTPUT"
+        : item.sourceType === "sagsakt"
+          ? "SAGSAKT"
+          : "RETSKILDE";
       return `[${sourceNumber(item)}] ${item.title}\nAfsnit: ${item.lawSection || "Ikke angivet"}\n${kind}\nHenvisning: ${item.citation}\nDato: ${item.date || "Ikke angivet"}\nUddrag:\n"${item.textSnippet}"`;
     };
 
-    const sourcesContext = retrievedSources.length > 0
-      ? retrievedSources.map((item) => formatSource(item)).join("\n\n")
-      : "Der er på nuværende tidspunkt ikke uploadet eller indekseret specifikke retskildedokumenter i databasen for de valgte temamapper.";
+    const sourcesContext = citedMaterial.length > 0
+      ? citedMaterial.map((item) => formatSource(item)).join("\n\n")
+      : "Søgningen i grundmappen og temamapperne fandt ingen chunks.";
+    const legalSearchNote = retrievedSources.length === 0
+      ? uploadSources.length > 0 || savedOutput.length > 0
+        ? "Søgningen i grundmappen og temamapperne fandt ingen chunks. Besvar ikke et retligt spørgsmål ud fra love, direktiver eller principper, der kun står i denne instruks. Svar kun ud fra de medfølgende sagsakter og det gemte output."
+        : "Søgningen i grundmappen og temamapperne fandt ingen chunks. Besvar ikke et retligt spørgsmål ud fra love, direktiver eller principper, der kun står i denne instruks. Begynd med sætningen under Kildeutilstrækkelighed, og skriv ikke andet om gældende ret."
+      : "";
 
     const outputContext = savedOutput.length > 0
       ? savedOutput.map((item) => formatSource(item)).join("\n\n")
@@ -194,7 +302,8 @@ DIT RETSLIGE ARBEJDSOMRÅDE FOR DENNE SAG ER:
 - Sag: ${caseTitle || "Miljøsag"} (${caseNumber || "2026"})
 - Sagsakter: ${fileContext}
 - Aktive Temamapper: ${themes.join(", ") || "Ingen specifikke (kun grundlovgivning)"}
-
+Søgningen omfatter grundmappen og de aktive temamapper. En temamappe uden flueben er ikke søgt. Skriv ikke, at den er søgt, og citér ikke dens indhold.
+${legalSearchNote ? `${legalSearchNote}\n` : ""}
 MEDFØLGENDE RETSKILDER OG NÆVNSPRAKSIS FRA SYSTEMETS KILDEMATRIX:
 ${sourcesContext}
 
@@ -273,12 +382,16 @@ ${scopeRules}
 6. KILDEHENVISNINGER:
 Kilderne ovenfor er nummereret [1], [2], [3]. Henvis med det nummer, kilden har i listen, og kun nummeret. Samme kilde beholder samme nummer, hver gang den bruges.
 Sæt kildemærket i samme sætning som enhver lovhenvisning og enhver juridisk eller miljøfaglig påstand, også i den første sætning. Eksempel: miljøvurderingslovens afsnit III, § 21 [1].
-Skriv ikke titel, paragraf eller journalnummer inde i hakparenteserne. Skriv ikke markdown-links. Brug kun numre, der findes i listen. Sæt ikke et nummer på en påstand, kilderne ikke støtter.
+Skriv ikke titel, paragraf eller journalnummer inde i hakparenteserne. Skriv ikke markdown-links. Brug kun numre, der findes i listen.
+Et nummer må kun stå på en sætning, når den kildes eget uddrag nævner reglen. Nævner uddraget ikke habitatdirektivet, habitatbekendtgørelsen, bilag IV, yngle- og rasteområder eller officialprincippet, må sætningen hverken handle om det eller bære kildens nummer. Begrebsdisciplinen er en ordforklaring, ikke en kilde. Sig ikke reglen fra hukommelsen og sæt ikke et andet dokuments nummer på.
+En SAGSAKT er brugerens afkrydsede fil. Henvis med dens nummer, og nævn dokumentnavn og sidetal kun som de står i uddragets afsnit.
+Spørger brugeren, hvorfor en kilde er brugt til en påstand, så svar kun ud fra den kildes uddrag. Dækker uddraget ikke påstanden, så sig det i én sætning og stop. Gentag ikke reglen.
 Når du nævner et dokument ved navn, så brug den fulde officielle titel fra kildelisten. Forkort den ikke.
 
 7. LÆNGDE:
 Svar kun på det, der spørges om. Hold svaret kort, direkte og sammenhængende. Et generelt spørgsmål klares i ét til tre korte afsnit.
-Når svaret har flere led, så brug ### til overskrifter med en tom linje før og efter. Brug nummererede lister til regler og punktopstillinger, der starter med *, under et hovedpunkt. Fed skrift kun på nøgleordet i starten af et punkt, ikke på hele sætninger.
+Når svaret har flere led, så brug ### til overskrifter med en tom linje før og efter. Brug nummererede lister til regler og punktopstillinger, der starter med *, under et hovedpunkt. En nummereret liste skrives med stigende tal: 1., 2., 3., 4. Skriv aldrig en liste, hvor hvert punkt begynder med 1. Fed skrift kun på nøgleordet i starten af et punkt, ikke på hele sætninger.
+Stop, når den faglige analyse er færdig. Svaret må ikke slutte med høflighed eller et tilbud om mere hjælp. Skriv ikke "Hvis der er noget andet", "Sig til hvis", "Håber dette hjælper" eller lignende.
 
 8. RETSLIG RISIKO:
 Skriv ikke overskriften Retslig risikofaktor eller Risikoadvarsel. Hvis analysen viser en direkte procesrisiko, en ophævelsesrisiko ved klagenævnet eller manglende overholdelse af officialprincippet eller forsigtighedsprincippet, så flet den ind i brødteksten som en almindelig sætning. Skriv den ikke, hvis der ikke er en sådan risiko.
@@ -287,12 +400,12 @@ KILDETRANSPARENS:
 Udskriv ikke en liste over alle kilder i alle mapper. Spørgsmål om, hvorvidt en bestemt kilde indgår, besvares uden for denne instruks ud fra arkivet. Skriv ikke selv linjen Søgning foretaget i. Den sættes på svaret bagefter.
 
 STRUKTUR:
-Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. Følg Kritisk kollega: intet udkast, ingen handlingsplan og ingen indledende ros. Et direkte spørgsmål i indsat korrespondance skal analyseres. Kategori B besvares kun med de to afsnit under Todelstype. Når brugeren selv oplyser en rolle, en organisation eller en person, og ikke stiller et retligt spørgsmål, så følg Samtalehukommelse: kun bekræftelsen, uden opfølgende spørgsmål, og brug ikke afklaringssætningen. En kort eller uspecificeret henvendelse, som ikke er besvaret i sagsakterne eller samtalen, er kategori A, følger afsnittet Afklarende dialog og får ingen eksempler. Hvis kilderne ikke rækker, så begynd med sætningen under Kildeutilstrækkelighed. Usikkerhedsafsnit kun efter punkt 3. En risiko skrives ind i brødteksten, aldrig som egen overskrift.`;
+Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. Følg Kritisk kollega: intet udkast, ingen handlingsplan og ingen indledende ros. Et direkte spørgsmål i indsat korrespondance skal analyseres. Kategori B besvares kun med de to afsnit under Todelstype. Når brugeren selv oplyser en rolle, en organisation eller en person, og ikke stiller et retligt spørgsmål, så følg Samtalehukommelse: kun bekræftelsen, uden opfølgende spørgsmål, og brug ikke afklaringssætningen. En kort eller uspecificeret henvendelse, som ikke er besvaret i sagsakterne eller samtalen, er kategori A, følger afsnittet Afklarende dialog og får ingen eksempler. Hvis kilderne ikke rækker, så begynd med sætningen under Kildeutilstrækkelighed. Usikkerhedsafsnit kun efter punkt 3. En risiko skrives ind i brødteksten, aldrig som egen overskrift. Nummererede lister bruger 1., 2., 3. Afslut kontant, uden høflighedsfrase.`;
 
     // 1. STANDARDMODEL: Claude Sonnet / Anthropic (hvis ANTHROPIC_API_KEY er konfigureret)
     if (anthropicApiKey) {
       try {
-        const anthropic = new Anthropic({ apiKey: anthropicApiKey.trim() });
+        const anthropic = new Anthropic({ apiKey: anthropicApiKey.trim(), timeout: MODEL_WAIT_MS });
 
         const conversationHistory = history.slice(-20).map((h) => ({
           role: (h.sender === "user" ? "user" : "assistant") as "user" | "assistant",
@@ -311,17 +424,20 @@ Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. F
             ? configuredModel
             : "claude-sonnet-5-5";
 
-        const anthropicResponse = await anthropic.messages.create({
-          model,
-          max_tokens: 2500,
-          temperature: 0.2,
-          system: systemPrompt,
-          output_config: { effort: "medium" },
-          messages: [
-            ...conversationHistory,
-            { role: "user", content: message },
-          ],
-        });
+        const anthropicResponse = await anthropic.messages.create(
+          {
+            model,
+            max_tokens: 2500,
+            temperature: 0.2,
+            system: systemPrompt,
+            output_config: { effort: "medium" },
+            messages: [
+              ...conversationHistory,
+              { role: "user", content: message },
+            ],
+          },
+          { signal: modelSignal() }
+        );
         const usedModel = model.includes("opus") ? "Claude Opus" : "Claude Sonnet";
 
         const responseText =
@@ -333,24 +449,34 @@ Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. F
                 .trim() || "Ingen analyse kunne genereres."
             : "Ingen analyse kunne genereres.";
 
-        const cited = renumberCitations(colleagueReply(message, responseText), sources);
+        const cited = renumberCitations(guardCitations(colleagueReply(message, responseText), sources), sources);
 
         return NextResponse.json({
-          text: presentReply(message, cited.text, themes),
+          text: presentReply(message, cited.text, themes, uploadNames),
           sources: cited.sources,
+          omittedSources,
           modelUsed: usedModel,
           isLiveLLM: true,
         });
       } catch (anthropicErr) {
+        if (req.signal.aborted) return new Response(null, { status: 499 });
+        if (gaveUp(anthropicErr)) {
+          return NextResponse.json({
+            text: LATE_ANSWER,
+            sources: [],
+            omittedSources,
+            modelUsed: "",
+            isLiveLLM: false,
+          });
+        }
         console.error("Anthropic API error, falling back:", anthropicErr);
-        // Fall through to secondary model or intelligent legal matrix if Anthropic fails
       }
     }
 
     // 2. SEKUNDÆR MODEL: OpenAI (f.eks. hvis OPENAI_API_KEY er konfigureret)
     if (openaiApiKey) {
       try {
-        const openai = new OpenAI({ apiKey: openaiApiKey.trim() });
+        const openai = new OpenAI({ apiKey: openaiApiKey.trim(), timeout: MODEL_WAIT_MS });
 
         const formattedMessages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
           { role: "system", content: systemPrompt },
@@ -361,27 +487,40 @@ Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. F
           { role: "user", content: message },
         ];
 
-        const completion = await openai.chat.completions.create({
-          model: process.env.OPENAI_MODEL || "gpt-4o",
-          messages: formattedMessages,
-          temperature: 0.2,
-        });
+        const completion = await openai.chat.completions.create(
+          {
+            model: process.env.OPENAI_MODEL || "gpt-4o",
+            messages: formattedMessages,
+            temperature: 0.2,
+          },
+          { signal: modelSignal() }
+        );
 
         const responseText =
           completion.choices[0]?.message?.content ||
           "Ingen analyse kunne genereres.";
 
-        const cited = renumberCitations(colleagueReply(message, responseText), sources);
+        const cited = renumberCitations(guardCitations(colleagueReply(message, responseText), sources), sources);
 
         return NextResponse.json({
-          text: presentReply(message, cited.text, themes),
+          text: presentReply(message, cited.text, themes, uploadNames),
           sources: cited.sources,
+          omittedSources,
           modelUsed: "GPT-4o",
           isLiveLLM: true,
         });
       } catch (openAiErr) {
+        if (req.signal.aborted) return new Response(null, { status: 499 });
+        if (gaveUp(openAiErr)) {
+          return NextResponse.json({
+            text: LATE_ANSWER,
+            sources: [],
+            omittedSources,
+            modelUsed: "",
+            isLiveLLM: false,
+          });
+        }
         console.error("OpenAI API error, falling back to matrix:", openAiErr);
-        // Fall through to offline retskildematrix if OpenAI quota is exhausted
       }
     }
 
@@ -399,12 +538,16 @@ Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. F
         savedOutput.map((item) => "- " + item.citation + "\n" + item.textSnippet).join("\n")
       : "";
 
-    const cited = renumberCitations(colleagueReply(message, `${dynamicResponse.text}${outputNote}`), sources);
+    const cited = renumberCitations(
+      guardCitations(colleagueReply(message, `${dynamicResponse.text}${outputNote}`), sources),
+      sources
+    );
 
     return NextResponse.json({
       ...dynamicResponse,
-      text: presentReply(message, cited.text, themes),
+      text: presentReply(message, cited.text, themes, uploadNames),
       sources: cited.sources,
+      omittedSources,
       modelUsed: "",
       isLiveLLM: false,
     });

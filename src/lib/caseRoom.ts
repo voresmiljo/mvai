@@ -12,6 +12,11 @@ export type StoredSource = {
   sourceType?: string;
 };
 
+export type OmittedSource = {
+  title: string;
+  citation: string;
+};
+
 export type StoredMessage = {
   id: string;
   sender: "user" | "ai";
@@ -19,6 +24,7 @@ export type StoredMessage = {
   text: string;
   warning?: string;
   sources?: StoredSource[];
+  omittedSources?: OmittedSource[];
   modelUsed?: string;
 };
 
@@ -27,6 +33,8 @@ export type StoredDocument = {
   name: string;
   included: boolean;
   text?: string;
+  personalData?: string;
+  personalDataAccepted?: boolean;
 };
 
 export type StoredNote = {
@@ -45,6 +53,7 @@ export type CaseRoom = {
   supplementaryFiles: StoredDocument[];
   notes: StoredNote[];
   themes: string[];
+  uploadConsentAt?: string;
   savedAt?: number;
 };
 
@@ -74,6 +83,14 @@ function source(value: unknown): StoredSource | null {
   };
 }
 
+function omittedSource(value: unknown): OmittedSource | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  const title = text(row.title, 180);
+  if (!title) return null;
+  return { title, citation: text(row.citation, 180) };
+}
+
 function message(value: unknown): StoredMessage | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
@@ -83,6 +100,9 @@ function message(value: unknown): StoredMessage | null {
   const sources = Array.isArray(row.sources)
     ? row.sources.map(source).filter((item): item is StoredSource => item !== null).slice(0, 8)
     : undefined;
+  const omittedSources = Array.isArray(row.omittedSources)
+    ? row.omittedSources.map(omittedSource).filter((item): item is OmittedSource => item !== null).slice(0, 10)
+    : [];
   return {
     id,
     sender: row.sender,
@@ -90,6 +110,7 @@ function message(value: unknown): StoredMessage | null {
     text: body,
     warning: text(row.warning, 500) || undefined,
     sources,
+    omittedSources: omittedSources.length ? omittedSources : undefined,
     modelUsed: text(row.modelUsed, 40) || undefined,
   };
 }
@@ -100,11 +121,15 @@ function document(value: unknown): StoredDocument | null {
   const name = text(row.name, 180);
   if (!name) return null;
   const body = typeof row.text === "string" ? row.text.replace(/\u0000/g, "").trim().slice(0, 40000) : "";
+  const accepted = row.personalDataAccepted === true;
+  const pending = accepted ? "" : text(row.personalData, 120);
   return {
     id: text(row.id, 80) || `dok-${name.slice(0, 24)}`,
     name,
-    included: row.included !== false,
-    text: body || undefined,
+    personalData: pending || undefined,
+    personalDataAccepted: accepted || undefined,
+    included: pending ? false : row.included !== false,
+    text: pending ? undefined : body || undefined,
   };
 }
 
@@ -129,7 +154,13 @@ const ROOM_LIMIT = 350000;
 export const ROOM_SAVE_LIMIT = 60000;
 
 function documentWithoutText(file: StoredDocument): StoredDocument {
-  return { id: file.id, name: file.name, included: file.included };
+  return {
+    id: file.id,
+    name: file.name,
+    included: file.included,
+    personalData: file.personalData,
+    personalDataAccepted: file.personalDataAccepted,
+  };
 }
 
 function shrinkRoom(room: CaseRoom, messages: number, messageText: number, noteText: number, keepSources: boolean): CaseRoom {
@@ -193,6 +224,7 @@ export function sanitizeCaseRoom(value: unknown): CaseRoom | null {
       ? row.notes.map(note).filter((item): item is StoredNote => item !== null).slice(0, 20)
       : [],
     themes: [],
+    uploadConsentAt: text(row.uploadConsentAt, 40) || undefined,
     savedAt: typeof row.savedAt === "number" && Number.isFinite(row.savedAt) ? row.savedAt : undefined,
   };
 }
