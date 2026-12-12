@@ -90,45 +90,8 @@ export async function searchSupabaseLegalSources(
       }
     } catch (err) {
       if (signal?.aborted) return EMPTY_SEARCH;
-      console.warn("Vector embedding search skipped, falling back to text query:", err);
+      console.warn("Semantisk søgning slog fejl:", err);
     }
-  }
-
-  if (signal?.aborted) return EMPTY_SEARCH;
-
-  // 2. Direkte metadata- og tekstsøgning i Supabase (hvis vektorsøgning ikke returnerer noget)
-  try {
-    let query = supabase
-      .from("legal_sources")
-      .select("id, title, citation, law_section, content, source_type, pdf_file_name, pdf_url, metadata, theme, scope")
-      .limit(15);
-
-    if (themes.length > 0) {
-      query = query.in("theme", themes);
-    } else {
-      query = query.is("theme", null);
-    }
-
-    const { data, error } = await query;
-    if (!error && data && Array.isArray(data) && data.length > 0) {
-      const ranked = partitionLegalSources(prompt, data.map((row) => ({
-        id: row.id,
-        title: row.title,
-        citation: row.citation,
-        lawSection: row.law_section || "",
-        date: row.metadata?.date || "Ajourført",
-        textSnippet: row.content,
-        pdfUrl: "",
-        pdfFileName: row.pdf_file_name || "retskilde.pdf",
-        hasOriginal: false,
-        relevanceScore: 92,
-        sourceType: row.source_type || "",
-        theme: row.theme ?? null,
-      })));
-      return finishSearch(ranked);
-    }
-  } catch (err) {
-    console.error("Supabase direct query error:", err);
   }
 
   return EMPTY_SEARCH;
