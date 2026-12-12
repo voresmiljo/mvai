@@ -235,7 +235,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       .slice(0, 12000);
 
     // Hent retskilder via semantisk vektorsøgning i Supabase
-    // Når databasen er tom, er retrievedSources tom, og Claude svarer ud fra de reelle forhold jf. prompten
+    // Finder søgningen ingen chunks, sendes ingen retskilder med, og svaret må ikke bygge på love, der kun står i instruksen.
     const modelSignal = () => AbortSignal.any([req.signal, AbortSignal.timeout(MODEL_WAIT_MS)]);
     const foundSources = await searchSupabaseLegalSources(message, scope, themes, req.signal);
     const retrievedSources = foundSources.sources.slice(0, 5);
@@ -284,7 +284,12 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
 
     const sourcesContext = citedMaterial.length > 0
       ? citedMaterial.map((item) => formatSource(item)).join("\n\n")
-      : "Der er på nuværende tidspunkt ikke uploadet eller indekseret specifikke retskildedokumenter i databasen for de valgte temamapper.";
+      : "Søgningen i grundmappen og temamapperne fandt ingen chunks.";
+    const legalSearchNote = retrievedSources.length === 0
+      ? uploadSources.length > 0 || savedOutput.length > 0
+        ? "Søgningen i grundmappen og temamapperne fandt ingen chunks. Besvar ikke et retligt spørgsmål ud fra love, direktiver eller principper, der kun står i denne instruks. Svar kun ud fra de medfølgende sagsakter og det gemte output."
+        : "Søgningen i grundmappen og temamapperne fandt ingen chunks. Besvar ikke et retligt spørgsmål ud fra love, direktiver eller principper, der kun står i denne instruks. Begynd med sætningen under Kildeutilstrækkelighed, og skriv ikke andet om gældende ret."
+      : "";
 
     const outputContext = savedOutput.length > 0
       ? savedOutput.map((item) => formatSource(item)).join("\n\n")
@@ -298,7 +303,7 @@ DIT RETSLIGE ARBEJDSOMRÅDE FOR DENNE SAG ER:
 - Sagsakter: ${fileContext}
 - Aktive Temamapper: ${themes.join(", ") || "Ingen specifikke (kun grundlovgivning)"}
 Søgningen omfatter grundmappen og de aktive temamapper. En temamappe uden flueben er ikke søgt. Skriv ikke, at den er søgt, og citér ikke dens indhold.
-
+${legalSearchNote ? `${legalSearchNote}\n` : ""}
 MEDFØLGENDE RETSKILDER OG NÆVNSPRAKSIS FRA SYSTEMETS KILDEMATRIX:
 ${sourcesContext}
 
