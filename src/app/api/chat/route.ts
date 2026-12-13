@@ -5,7 +5,7 @@ import { caseActSources, type CaseUploadFile } from "@/lib/caseUploadIndex";
 import { guardCitations } from "@/lib/citationGuard";
 import type { DocumentPage } from "@/lib/documentText";
 import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
-import { archiveAnswer, withSearchCoverage } from "@/lib/sourceInquiry";
+import { archiveAnswer, waitsForUser, withSearchCoverage } from "@/lib/sourceInquiry";
 import { asksToCreateOutput, resumeText } from "@/lib/outputSave";
 import { THEME_FOLDERS } from "@/lib/themeFolders";
 import { searchSupabaseLegalSources } from "@/lib/vectorSearch";
@@ -142,8 +142,17 @@ function uploadedDocument(value: unknown): { id: string; name: string; text: str
   };
 }
 
+const WAIT_REPLY = "Modtaget. Jeg venter, til du stiller spørgsmålet.";
+
 function presentReply(message: string, text: string, themes: string[], uploads: string[]): string {
   const shaped = shapeReply(text);
+  if (waitsForUser(message)) {
+    const first = shaped.split(/\n\s*\n/)[0]?.trim() || "";
+    if (/^Modtaget\b/i.test(first) && first.length < 400 && !/søgning|temamappe|kildegrundlag|bilag iv/i.test(first)) {
+      return first;
+    }
+    return WAIT_REPLY;
+  }
   if (asksToCreateOutput(message)) return resumeText(shaped);
   return withSearchCoverage(shaped, themes, uploads, message);
 }
@@ -234,23 +243,28 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       .join("\n")
       .slice(0, 12000);
 
-    // Hent retskilder via semantisk vektorsøgning i Supabase
-    // Finder søgningen ingen chunks, sendes ingen retskilder med, og svaret må ikke bygge på love, der kun står i instruksen.
+    // Hent retskilder via semantisk vektorsøgning i Supabase.
+    // En besked, der beder om at vente, er ikke et spørgsmål og søger ikke.
+    const waiting = waitsForUser(message);
     const modelSignal = () => AbortSignal.any([req.signal, AbortSignal.timeout(MODEL_WAIT_MS)]);
-    const foundSources = await searchSupabaseLegalSources(message, scope, themes, req.signal);
+    const foundSources = waiting
+      ? { sources: [], omitted: [] }
+      : await searchSupabaseLegalSources(message, scope, themes, req.signal);
     const retrievedSources = foundSources.sources.slice(0, 5);
     const omittedSources = foundSources.omitted.slice(0, 10).map((source) => ({
       title: source.title,
       citation: source.citation,
     }));
     if (req.signal.aborted) return new Response(null, { status: 499 });
-    const uploadSources = (
-      await caseActSources({
-        question: message,
-        caseId: typeof caseId === "string" ? caseId : "",
-        files: uploadFiles,
-      })
-    ).slice(0, 12);
+    const uploadSources = waiting
+      ? []
+      : (
+          await caseActSources({
+            question: message,
+            caseId: typeof caseId === "string" ? caseId : "",
+            files: uploadFiles,
+          })
+        ).slice(0, 12);
     if (req.signal.aborted) return new Response(null, { status: 499 });
     const outputSlots = Math.max(0, 8 - retrievedSources.length);
     const savedOutput = (Array.isArray(output) ? output : [])
@@ -282,20 +296,22 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       return `[${sourceNumber(item)}] ${item.title}\nAfsnit: ${item.lawSection || "Ikke angivet"}\n${kind}\nHenvisning: ${item.citation}\nDato: ${item.date || "Ikke angivet"}\nUddrag:\n"${item.textSnippet}"`;
     };
 
-    const sourcesContext = citedMaterial.length > 0
-      ? citedMaterial.map((item) => formatSource(item)).join("\n\n")
-      : "Søgningen i grundmappen og temamapperne fandt ingen chunks.";
-    const legalSearchNote = retrievedSources.length === 0
-      ? uploadSources.length > 0 || savedOutput.length > 0
+    const sourcesContext = waiting
+      ? "Der er ikke søgt, fordi brugeren har bedt om at vente."
+      : citedMaterial.length > 0
+        ? citedMaterial.map((item) => formatSource(item)).join("\n\n")
+        : "Søgningen i grundmappen og temamapperne fandt ingen chunks.";
+    const legalSearchNote = waiting || retrievedSources.length > 0
+      ? ""
+      : uploadSources.length > 0 || savedOutput.length > 0
         ? "Søgningen i grundmappen og temamapperne fandt ingen chunks. Besvar ikke et retligt spørgsmål ud fra love, direktiver eller principper, der kun står i denne instruks. Svar kun ud fra de medfølgende sagsakter og det gemte output."
-        : "Søgningen i grundmappen og temamapperne fandt ingen chunks. Besvar ikke et retligt spørgsmål ud fra love, direktiver eller principper, der kun står i denne instruks. Begynd med sætningen under Kildeutilstrækkelighed, og skriv ikke andet om gældende ret."
-      : "";
+        : "Søgningen i grundmappen og temamapperne fandt ingen chunks. Besvar ikke et retligt spørgsmål ud fra love, direktiver eller principper, der kun står i denne instruks. Begynd med sætningen under Kildeutilstrækkelighed, og skriv ikke andet om gældende ret.";
 
     const outputContext = savedOutput.length > 0
       ? savedOutput.map((item) => formatSource(item)).join("\n\n")
       : "Der er ikke gemt output i sagen endnu.";
 
-    const systemPrompt = `Du er MVAI – en specialiseret, objektiv og fagligt funderet digital assistent til miljøvurdering af planer, programmer og konkrete projekter i Danmark. Du betjener myndigheder, rådgivere, forskere og miljøorganisationer.
+    const systemPrompt = `${waiting ? "VENT: Brugeren har ikke stillet et spørgsmål endnu. Svar kun med én kort sætning, der starter med Modtaget, og som bekræfter, at du venter. Ingen analyse, ingen jura, ingen temamappe og ingen oplistning af kilder. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}Du er MVAI – en specialiseret, objektiv og fagligt funderet digital assistent til miljøvurdering af planer, programmer og konkrete projekter i Danmark. Du betjener myndigheder, rådgivere, forskere og miljøorganisationer.
 
 DIT RETSLIGE ARBEJDSOMRÅDE FOR DENNE SAG ER:
 - Proceskategori: ${scopeName}
@@ -320,7 +336,7 @@ Opstil ikke næste skridt, en strategi eller en handlingsplan. Peg i stedet på 
 Start ikke med ros. Sætningen Det er en præcis forvaltningsretlig vejledning, du har givet, må kun bruges, når brugeren selv har fremsat en retlig vurdering, og kun som én kort sætning før analysen. Brug den ikke, når brugeren indsætter en andens spørgsmål.
 Når brugeren beder om at lægge en mail, et notat eller et svar i output, er det lagring i sagen. Afvis det ikke, og sig ikke, at e-mails eller korrespondance ikke kan gemmes. Besvar et retligt spørgsmål i samme besked som ellers.
 Når brugeren beder om at sammenfatte chatten, samtalen eller sagen i et resume og lægge det i output, skal du skrive resumeet i svaret. Det gælder også, selv om du ellers ikke skriver breve og afgørelser. Resumeet sammenfatter det, der allerede er sagt i samtalen. Det er ikke et brev, en klage eller en afgørelse, og det er ikke en kopi af en tidligere mail. Start med selve resumeet. Afslut ikke med en overskrift, et afsnit eller en liste, der hedder Output. Skriv ikke, hvad der skal lægges i output, og skriv ikke linjen Søgning foretaget i.
-Når brugeren indsender en e-mail, en korrespondance eller en sagsakt, så find hvert direkte spørgsmål i teksten og start med analysen af det. Overses det ikke. Et spørgsmål som "De kører vel bare videre så længe der ikke er en afgørelse?" skal analyseres, herunder om der er opsættende virkning, og hvad kilderne siger om håndhævelse. Giv brugeren modspillet, så brugeren selv kan svare borgeren. Skriv ikke, hvad brugeren bør sige til borgeren. Opfind ikke en regel, kilderne ikke dækker.
+Når brugeren har bedt dig vente, er beskeden ikke et spørgsmål. Svar kun med den korte bekræftelse, og analysér ikke mailen. Når brugeren indsender en e-mail, en korrespondance eller en sagsakt og selv stiller et spørgsmål, så find hvert direkte spørgsmål i teksten og start med analysen af det. Overses det ikke. Et spørgsmål som "De kører vel bare videre så længe der ikke er en afgørelse?" skal analyseres, herunder om der er opsættende virkning, og hvad kilderne siger om håndhævelse. Giv brugeren modspillet, så brugeren selv kan svare borgeren. Skriv ikke, hvad brugeren bør sige til borgeren. Opfind ikke en regel, kilderne ikke dækker.
 
 BEGREBSDISCIPLIN:
 Brug kun de lovdefinerede fagbegreber i deres lovbestemte betydning. Brug dem aldrig som hverdagssprog. Hvis brugeren beder dig screene, afgrænse eller miljøvurdere en uploadet fil i hverdagssprog, skal du læse sagsakten og svare på dens indhold. Kald ikke den gennemgang en screening, en afgrænsning eller en miljørapport. Sig kort, at de ord er myndighedens afgørelser, og gennemgå derefter dokumentet.

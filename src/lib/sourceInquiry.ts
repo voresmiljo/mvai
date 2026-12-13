@@ -146,8 +146,34 @@ export function foldRiskIntoBody(text: string): string {
   return body ? `${body}\n\n${sentence}` : sentence;
 }
 
+const WAIT_PHRASE =
+  /vent(?:e)? med at (?:svare|analysere|gøre)|vent til jeg|ikke svar(?:e)? (?:endnu|før)|svar ikke før|før jeg (?:har )?(?:uploadet|uploaded|stillet|spurgt)/i;
+const LETTER_GREETING = /^(?:hej|kære)\b/im;
+const LETTER_SIGNOFF = /\n(?:de bedste hilsner|med venlig hilsen|venlig hilsen|hilsner|mvh)\b/i;
+
+function asksSomething(text: string): boolean {
+  return (
+    /[?]/.test(text) ||
+    /\b(analys\w*|gennemg\w*|vurder\w*|forklar\w*|besvar\w*|svar på|hvad |hvorfor |hvilke[nt]? |kan du|vil du|se på|kig på)\b/i.test(text)
+  );
+}
+
+export function waitsForUser(message: string): boolean {
+  const text = message.replace(/\r/g, "").trim();
+  if (WAIT_PHRASE.test(text)) return true;
+  if (!LETTER_GREETING.test(text) || !LETTER_SIGNOFF.test(text)) return false;
+  const greetingAt = text.search(LETTER_GREETING);
+  const lead = (greetingAt > 0 ? text.slice(0, greetingAt) : "").replace(/\s+/g, " ").trim();
+  const signOffAt = text.search(LETTER_SIGNOFF);
+  const tail = signOffAt >= 0 ? text.slice(signOffAt).split("\n").slice(2).join(" ").replace(/\s+/g, " ").trim() : "";
+  const own = `${lead} ${tail}`.trim();
+  if (!own) return true;
+  return !asksSomething(own);
+}
+
 export function withSearchCoverage(text: string, themes: string[], uploads: string[] = [], message = ""): string {
   const folded = foldRiskIntoBody(text).replace(/\n*_?Søgning foretaget i:[^\n]*_?\s*$/i, "").trim();
+  if (waitsForUser(message)) return folded;
   if (
     /^(?:Dette emne ligger efter alt at dømme uden for|Modtaget – jeg har registreret|Der fremgår ikke umiddelbart oplysninger)/.test(
       folded
