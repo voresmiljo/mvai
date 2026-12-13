@@ -115,6 +115,15 @@ function message(value: unknown): StoredMessage | null {
   };
 }
 
+// Bekræftelsen før upload er givet én gang. En gul boks, der allerede er gemt, skal ikke vises igen ved genindlæsning.
+export function rememberedPersonalDataFile<T extends { personalData?: string; personalDataAccepted?: boolean; included: boolean }>(
+  file: T,
+  uploadConfirmed: boolean
+): T {
+  if (!uploadConfirmed || !file.personalData || file.personalDataAccepted) return file;
+  return { ...file, included: true, personalData: undefined, personalDataAccepted: true };
+}
+
 function document(value: unknown): StoredDocument | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;

@@ -7,7 +7,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { AnswerBody } from "@/components/AnswerBody";
 import { deleteCaseFile, loadCaseFile, saveCaseFile } from "@/lib/caseFileStore";
 import { ANSWER_FAULTS, type AnswerFault } from "@/lib/answerFeedback";
-import { prepareRoomSave, type CaseRoom } from "@/lib/caseRoom";
+import { prepareRoomSave, rememberedPersonalDataFile, type CaseRoom } from "@/lib/caseRoom";
 import { personalDataFound, personalDataLabel, scanPersonalData } from "@/lib/personalDataScan";
 import { isPlaceholderTitle } from "@/lib/caseTitles";
 import { downloadNote } from "@/lib/noteDownload";
@@ -437,16 +437,20 @@ export function CaseWorkspace({
     setSelectedThemes([]);
   }, [caseId]);
 
-  // Uploaded files: empty until the user picks a file in this case
+  // Uploaded files: empty until the user picks a file in this case.
+  // En bekræftet upload spørger ikke igen om telefon, CPR eller e-mail, når sagen åbnes.
   const isNewCase = draftCase || caseId.startsWith("ny-");
-  const [primaryFile, setPrimaryFile] = useState<CaseDocument | null>(
+  const uploadConfirmed = Boolean(restored?.uploadConsentAt);
+  const restoredPrimary =
     restored?.primaryFile ??
-      (!isNewCase && existingCase?.primaryDocument
-        ? { id: "primary-existing", name: existingCase.primaryDocument, included: true }
-        : null)
+    (!isNewCase && existingCase?.primaryDocument
+      ? { id: "primary-existing", name: existingCase.primaryDocument, included: true }
+      : null);
+  const [primaryFile, setPrimaryFile] = useState<CaseDocument | null>(
+    restoredPrimary ? rememberedPersonalDataFile(restoredPrimary, uploadConfirmed) : null
   );
   const [supplementaryFiles, setSupplementaryFiles] = useState<CaseDocument[]>(
-    restored?.supplementaryFiles ?? []
+    (restored?.supplementaryFiles ?? []).map((file) => rememberedPersonalDataFile(file, uploadConfirmed))
   );
   const filesRef = useRef({ primary: primaryFile, secondary: supplementaryFiles });
   filesRef.current = { primary: primaryFile, secondary: supplementaryFiles };
