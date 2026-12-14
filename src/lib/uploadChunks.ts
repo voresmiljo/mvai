@@ -75,15 +75,15 @@ export function asksAboutUploads(message: string): boolean {
   return /(?:kilde|dokument|fil|upload)/i.test(text);
 }
 
-export function overviewChunks(chunks: UploadChunk[], keep = 3): UploadChunk[] {
+export function overviewChunks(chunks: UploadChunk[], keep = 4): UploadChunk[] {
   if (chunks.length <= keep) return chunks.slice();
-  const first = chunks[0];
-  const last = chunks[chunks.length - 1];
-  const middle = chunks[Math.floor(chunks.length / 2)];
-  const picked = [first];
-  if (last !== first) picked.push(last);
-  if (picked.length < keep && middle !== first && middle !== last) picked.push(middle);
-  return picked.slice(0, keep);
+  const picked: UploadChunk[] = [chunks[0]];
+  const tailStart = Math.max(1, chunks.length - (keep - 1));
+  for (const chunk of chunks.slice(tailStart)) {
+    if (!picked.includes(chunk)) picked.push(chunk);
+    if (picked.length >= keep) break;
+  }
+  return picked;
 }
 
 export function nameOverlap(question: string, fileName: string): number {

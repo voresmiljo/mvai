@@ -180,8 +180,9 @@ export async function caseActSources(input: {
   if (!files.length) return [];
   if (asksAboutUploads(input.question)) {
     const groups = files.map((file) => overviewChunks(searchChunksFromPages(file.id, file.name, file.pages)));
+    const depth = groups.reduce((max, group) => Math.max(max, group.length), 0);
     const picked: RetrievedSource[] = [];
-    for (let slot = 0; slot < 3 && picked.length < CASE_SOURCE_CAP; slot += 1) {
+    for (let slot = 0; slot < depth && picked.length < CASE_SOURCE_CAP; slot += 1) {
       for (const group of groups) {
         const chunk = group[slot];
         if (!chunk) continue;
