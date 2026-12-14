@@ -853,6 +853,10 @@ export function CaseWorkspace({
               text: fileTextRef.current.get(file.id) || file.text || "",
               pages: filePagesRef.current.get(file.id) || [],
             })),
+          uploads: [
+            ...(filesRef.current.primary ? [filesRef.current.primary.name] : []),
+            ...filesRef.current.secondary.map((file) => file.name),
+          ],
           history: messages.slice(-20).map((m) => ({ sender: m.sender, text: m.text })),
           output: generatedNotes
             .filter((note) => note.included)
@@ -910,9 +914,9 @@ export function CaseWorkspace({
         id: `msg-${Date.now() + 1}`,
         sender: "ai",
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        text: `Der er på nuværende tidspunkt ikke uploadet eller indekseret specifikke retskildedokumenter eller sagsakter i databasen for ${
+        text: `Der er på nuværende tidspunkt ikke lagt kilder i kildeupload eller indekseret retskilder i databasen for ${
           scope === "plan" ? "Plan / program (afsnit II, §§ 8–14)" : "Konkret projekt (afsnit III, §§ 15–25)"
-        }.\n\nNår du uploader et sagsdokument eller tilføjer afgørelser til temamapperne, analyseres spørgsmålet med kildehenvisninger.`,
+        }.\n\nNår du lægger en kilde i kildeupload eller tilføjer afgørelser til temamapperne, analyseres spørgsmålet med kildehenvisninger.`,
         sources: [],
       };
       setMessages((prev) => [...prev, aiMsg]);

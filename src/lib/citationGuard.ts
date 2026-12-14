@@ -79,6 +79,7 @@ const GLUE = new Set(
     "spørgsmål",
     "sagsakterne",
     "sagsakten",
+    "kildeupload",
     "kildegrundlaget",
     "henvisningen",
     "dokumentet",
