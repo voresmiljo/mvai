@@ -1,4 +1,4 @@
-import { caseRoomPayload, parseCaseRoom, sanitizeCaseRoom, type CaseRoom } from "@/lib/caseRoom";
+import { caseRoomPayload, mergeRoomMessages, parseCaseRoom, sanitizeCaseRoom, type CaseRoom } from "@/lib/caseRoom";
 import { isPlaceholderTitle, normalizeCaseTitle, topicFromQuestion, uniqueCaseTitle } from "@/lib/caseTitles";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getSessionUser } from "@/lib/session";
@@ -186,29 +186,36 @@ export async function getOwnCase(id: string): Promise<StoredCase | null> {
 export async function saveOwnCaseRoom(
   id: string,
   room: unknown,
-  primaryDocument: string | null
-): Promise<{ error?: string }> {
+  primaryDocument: string | null,
+  baseSavedAt?: number | null
+): Promise<{ error?: string; savedAt?: number }> {
   const user = await getSessionUser();
   if (!user) return { error: "Du er ikke logget ind." };
 
   const clean = sanitizeCaseRoom(room);
   if (!clean) return { error: "Samtalen kunne ikke gemmes." };
-  const payload = caseRoomPayload(clean);
-  if (payload.length > 350000) return { error: "Samtalen er for lang til at gemme." };
 
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Login er ikke konfigureret." };
 
-  if (clean.savedAt) {
-    const { data: current } = await supabase
-      .from("cases")
-      .select("preview_summary")
-      .eq("id", id)
-      .eq("user_id", user.id)
-      .maybeSingle();
-    const previous = parseCaseRoom((current as { preview_summary?: string | null } | null)?.preview_summary);
-    if (previous?.savedAt && clean.savedAt < previous.savedAt) return {};
+  const { data: current } = await supabase
+    .from("cases")
+    .select("preview_summary")
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  const previous = parseCaseRoom((current as { preview_summary?: string | null } | null)?.preview_summary);
+  const inSync = previous?.savedAt == null || baseSavedAt === previous.savedAt;
+  if (previous && !inSync) clean.messages = mergeRoomMessages(previous.messages, clean.messages);
+  const addsMessage = previous
+    ? clean.messages.some((item) => !previous.messages.some((stored) => stored.id === item.id))
+    : false;
+  if (previous?.savedAt && clean.savedAt && clean.savedAt < previous.savedAt && !addsMessage) {
+    return { savedAt: previous.savedAt };
   }
+
+  const payload = caseRoomPayload(clean);
+  if (payload.length > 350000) return { error: "Samtalen er for lang til at gemme." };
 
   const name = primaryDocument?.trim().slice(0, 180) || null;
   const { error } = await supabase
@@ -218,7 +225,7 @@ export async function saveOwnCaseRoom(
     .eq("user_id", user.id);
 
   if (error) return { error: caseTableError(error.message) || "Samtalen kunne ikke gemmes." };
-  return {};
+  return { savedAt: clean.savedAt };
 }
 
 async function titlesForUser(

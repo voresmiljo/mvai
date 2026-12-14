@@ -525,7 +525,9 @@ export function CaseWorkspace({
   const [sourceExpanded, setSourceExpanded] = useState(false);
   const [downloadMenuId, setDownloadMenuId] = useState<string | null>(null);
   const lastSavedRoom = useRef<string | null>(null);
+  const roomBaseRef = useRef<number | null>(restored?.savedAt ?? null);
   const skipFirstRoomSave = useRef(Boolean(restored));
+  const [fileEpoch, setFileEpoch] = useState(0);
   const [storedCaseTick, setStoredCaseTick] = useState(0);
 
   const [inputPrompt, setInputPrompt] = useState("");
@@ -549,21 +551,27 @@ export function CaseWorkspace({
 
   const sendRoom = (keepalive: boolean) => {
     const id = activeCaseIdRef.current;
-    if (!isStoredCaseId(id)) return;
+    if (!isStoredCaseId(id)) return Promise.resolve();
     const prepared = prepareRoomSave({ ...roomStateRef.current, themes: [] });
-    if (!prepared || prepared.canonical === lastSavedRoom.current) return;
+    if (!prepared || prepared.canonical === lastSavedRoom.current) return Promise.resolve();
     const sent = prepared.canonical;
-    void fetch(`/api/cases/${id}`, {
+    const baseSavedAt = roomBaseRef.current;
+    return fetch(`/api/cases/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         room: JSON.parse(prepared.stamped) as CaseRoom,
         primaryDocument: roomStateRef.current.primaryFile?.name ?? null,
+        baseSavedAt,
       }),
       keepalive,
     })
-      .then((res) => {
+      .then(async (res) => {
         if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        if (typeof data.savedAt === "number" && (roomBaseRef.current == null || data.savedAt >= roomBaseRef.current)) {
+          roomBaseRef.current = data.savedAt;
+        }
         const latest = prepareRoomSave({ ...roomStateRef.current, themes: [] });
         if (latest?.canonical === sent) lastSavedRoom.current = sent;
       })
@@ -762,7 +770,9 @@ export function CaseWorkspace({
     pendingQuestion.current = { id: userMsg.id, text: userText };
     const stillGoing = () => run === answerRun.current && !controller.signal.aborted;
 
-    setMessages((prev) => [...prev, userMsg]);
+    const nextMessages = [...roomStateRef.current.messages, userMsg];
+    roomStateRef.current = { ...roomStateRef.current, messages: nextMessages };
+    setMessages(nextMessages);
     setInputPrompt("");
     setIsAnalyzing(true);
 
@@ -790,7 +800,9 @@ export function CaseWorkspace({
     }
 
     try {
+      if (isStoredCaseId(activeCaseIdRef.current)) await sendRoom(false);
       await ensureSavedCase(userText);
+      if (isStoredCaseId(activeCaseIdRef.current)) await sendRoom(false);
     } catch (err) {
       if (saveOnly || !stillGoing()) return;
       pendingQuestion.current = null;
@@ -1070,15 +1082,14 @@ export function CaseWorkspace({
           });
           return;
         }
-        if (item.text) {
-          void readDocument(file).then(({ pages }) => {
-            if (cancel) return;
-            filePagesRef.current.set(item.id, pages);
-            indexUploadedPages(item.id, file.name, pages);
-          });
-          return;
-        }
-        readIntoDocument(item.id, file, false);
+        const task = readDocument(file).then(({ text, pages }) => {
+          if (cancel) return;
+          if (!item.text) fileTextRef.current.set(item.id, text);
+          filePagesRef.current.set(item.id, pages);
+          indexUploadedPages(item.id, file.name, pages);
+          if (!item.text) setFileEpoch((epoch) => epoch + 1);
+        });
+        pendingReads.current.set(item.id, task.finally(() => pendingReads.current.delete(item.id)));
       });
     }
     return () => {
@@ -1208,7 +1219,7 @@ export function CaseWorkspace({
       if (next === current.textSnippet && file.name === current.title) return current;
       return { ...current, title: file.name, pdfFileName: file.name, textSnippet: next };
     });
-  }, [primaryFile, supplementaryFiles]);
+  }, [primaryFile, supplementaryFiles, fileEpoch]);
 
   useEffect(() => {
     if (!activeSnippet) {
@@ -1506,7 +1517,7 @@ export function CaseWorkspace({
                   {openedUpload.name}
                 </h2>
                 <div className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words px-4 py-3 text-xs leading-relaxed text-slate-800">
-                  {uploadedPreview(openedUpload, fileTextRef.current.get(openedUpload.id))}
+                  {uploadedPreview(openedUpload, fileEpoch >= 0 ? fileTextRef.current.get(openedUpload.id) : undefined)}
                 </div>
               </div>
             ) : leftPanelTab === "kilder" ? (
