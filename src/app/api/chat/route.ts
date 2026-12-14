@@ -6,6 +6,7 @@ import { guardCitations } from "@/lib/citationGuard";
 import type { DocumentPage } from "@/lib/documentText";
 import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
 import { archiveAnswer, waitsForUser, withSearchCoverage } from "@/lib/sourceInquiry";
+import { uploadListAnswer } from "@/lib/uploadList";
 import { asksToCreateOutput, resumeText } from "@/lib/outputSave";
 import { THEME_FOLDERS } from "@/lib/themeFolders";
 import { searchSupabaseLegalSources } from "@/lib/vectorSearch";
@@ -106,6 +107,7 @@ interface RequestBody {
   supplementaryFiles?: unknown;
   history?: Array<{ sender: "user" | "ai"; text: string }>;
   output?: Array<{ id?: string; title?: string; content?: string; date?: string }>;
+  uploads?: unknown;
 }
 
 function uploadPages(value: unknown): DocumentPage[] {
@@ -171,6 +173,7 @@ export async function POST(req: Request) {
       supplementaryFiles: supplementaryFilesRaw = [],
       history = [],
       output = [],
+      uploads: uploadsRaw,
     } = body;
 
     if (!message || typeof message !== "string") {
@@ -178,6 +181,23 @@ export async function POST(req: Request) {
         { error: "Et gyldigt spørgsmål skal angives." },
         { status: 400 }
       );
+    }
+
+    const namedUploads = Array.isArray(uploadsRaw)
+      ? uploadsRaw
+          .filter((item): item is string => typeof item === "string")
+          .map((name) => name.trim())
+          .filter(Boolean)
+          .slice(0, 24)
+      : null;
+    const earlyList = namedUploads ? uploadListAnswer(message, namedUploads) : null;
+    if (earlyList) {
+      return NextResponse.json({
+        text: earlyList,
+        sources: [],
+        modelUsed: "",
+        isLiveLLM: false,
+      });
     }
 
     const directArchiveAnswer = await archiveAnswer(message);
@@ -232,10 +252,20 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       ...supplementaryFiles.map((file) => ({ id: file.id || file.name, name: file.name, pages: file.pages })),
     ];
     const uploadNames = uploadFiles.map((file) => file.name);
+    const listedNames = namedUploads ?? uploadNames;
+    const listed = uploadListAnswer(message, listedNames);
+    if (listed) {
+      return NextResponse.json({
+        text: listed,
+        sources: [],
+        modelUsed: "",
+        isLiveLLM: false,
+      });
+    }
     const uploadLabels = uploadFiles.map((file, index) => (index === 0 && primaryFile ? `${file.name} (primær)` : file.name));
     const fileContext = uploadLabels.length
-      ? `Afkrydsede sagsakter: ${uploadLabels.join(", ")}.\nUddragene står i kildelisten som SAGSAKT med dokumentnavn og sidetal. Brug uddraget fra den fil, spørgsmålet gælder. En anden afkrydset fil må ikke træde i stedet. Henvis med kildens nummer. Nævn et sidetal kun når afsnittet har et. Sig aldrig, at du ikke kan læse en afkrydset sagsakt. Hvis brugeren spørger, om du kan læse sagsakten, så svar ud fra uddragene: Ja, jeg kan se sagsakten [dokumentnavn]. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre uddraget selv er det lovdefinerede dokument. Sagens titel er kun en overskrift.`
-      : "Der er ikke afkrydset en sagsakt. Nævn ikke et manglende dokument, medmindre brugeren spørger til sagens dokumenter.";
+      ? `Afkrydsede kilder i kildeupload: ${uploadLabels.join(", ")}.\nUddragene står i kildelisten som KILDEUPLOAD med dokumentnavn og sidetal. Brug uddraget fra den fil, spørgsmålet gælder. En anden afkrydset fil må ikke træde i stedet. Henvis med kildens nummer. Nævn et sidetal kun når afsnittet har et. Sig aldrig, at du ikke kan læse en afkrydset kilde i kildeupload. Hvis brugeren spørger, om du kan læse kilden, så svar ud fra uddragene: Ja, jeg kan se kilden [dokumentnavn] i kildeupload. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre uddraget selv er det lovdefinerede dokument. Sagens titel er kun en overskrift.`
+      : "Der er ikke afkrydset en kilde i kildeupload. Nævn ikke et manglende dokument, medmindre brugeren spørger til kilderne i kildeupload.";
     const dialogue = history
       .slice(-20)
       .filter((item) => item && (item.sender === "user" || item.sender === "ai") && typeof item.text === "string" && item.text.trim())
@@ -291,7 +321,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       const kind = item.citation.startsWith("Output:")
         ? "GEMT OUTPUT"
         : item.sourceType === "sagsakt"
-          ? "SAGSAKT"
+          ? "KILDEUPLOAD"
           : "RETSKILDE";
       return `[${sourceNumber(item)}] ${item.title}\nAfsnit: ${item.lawSection || "Ikke angivet"}\n${kind}\nHenvisning: ${item.citation}\nDato: ${item.date || "Ikke angivet"}\nUddrag:\n"${item.textSnippet}"`;
     };
@@ -304,7 +334,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     const legalSearchNote = waiting || retrievedSources.length > 0
       ? ""
       : uploadSources.length > 0 || savedOutput.length > 0
-        ? "Søgningen i grundmappen og temamapperne fandt ingen chunks. Besvar ikke et retligt spørgsmål ud fra love, direktiver eller principper, der kun står i denne instruks. Svar kun ud fra de medfølgende sagsakter og det gemte output."
+        ? "Søgningen i grundmappen og temamapperne fandt ingen chunks. Besvar ikke et retligt spørgsmål ud fra love, direktiver eller principper, der kun står i denne instruks. Svar kun ud fra kilderne i kildeupload og det gemte output."
         : "Søgningen i grundmappen og temamapperne fandt ingen chunks. Besvar ikke et retligt spørgsmål ud fra love, direktiver eller principper, der kun står i denne instruks. Begynd med sætningen under Kildeutilstrækkelighed, og skriv ikke andet om gældende ret.";
 
     const outputContext = savedOutput.length > 0
@@ -316,9 +346,10 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
 DIT RETSLIGE ARBEJDSOMRÅDE FOR DENNE SAG ER:
 - Proceskategori: ${scopeName}
 - Sag: ${caseTitle || "Miljøsag"} (${caseNumber || "2026"})
-- Sagsakter: ${fileContext}
+- Kildeupload: ${fileContext}
 - Aktive Temamapper: ${themes.join(", ") || "Ingen specifikke (kun grundlovgivning)"}
 Søgningen omfatter grundmappen og de aktive temamapper. En temamappe uden flueben er ikke søgt. Skriv ikke, at den er søgt, og citér ikke dens indhold.
+Filer, brugeren selv lægger op, hedder kilder og ligger under fanen Kildeupload. Når du taler om dem, så sig kildeupload og kilde. Sig ikke sagsakt eller sagsakter. Spørger brugeren, hvilke kilder der ligger i kildeupload, eller hvilke der er lagt op senest, så svar med filnavnene fra listen. Det er ikke et opslag i dokumenternes tekst, og afklaringssætningen må ikke bruges.
 ${legalSearchNote ? `${legalSearchNote}\n` : ""}
 MEDFØLGENDE RETSKILDER OG NÆVNSPRAKSIS FRA SYSTEMETS KILDEMATRIX:
 ${sourcesContext}
@@ -336,10 +367,10 @@ Opstil ikke næste skridt, en strategi eller en handlingsplan. Peg i stedet på 
 Start ikke med ros. Sætningen Det er en præcis forvaltningsretlig vejledning, du har givet, må kun bruges, når brugeren selv har fremsat en retlig vurdering, og kun som én kort sætning før analysen. Brug den ikke, når brugeren indsætter en andens spørgsmål.
 Når brugeren beder om at lægge en mail, et notat eller et svar i output, er det lagring i sagen. Afvis det ikke, og sig ikke, at e-mails eller korrespondance ikke kan gemmes. Besvar et retligt spørgsmål i samme besked som ellers.
 Når brugeren beder om at sammenfatte chatten, samtalen eller sagen i et resume og lægge det i output, skal du skrive resumeet i svaret. Det gælder også, selv om du ellers ikke skriver breve og afgørelser. Resumeet sammenfatter det, der allerede er sagt i samtalen. Det er ikke et brev, en klage eller en afgørelse, og det er ikke en kopi af en tidligere mail. Start med selve resumeet. Afslut ikke med en overskrift, et afsnit eller en liste, der hedder Output. Skriv ikke, hvad der skal lægges i output, og skriv ikke linjen Søgning foretaget i.
-Når brugeren har bedt dig vente, er beskeden ikke et spørgsmål. Svar kun med den korte bekræftelse, og analysér ikke mailen. Når brugeren indsender en e-mail, en korrespondance eller en sagsakt og selv stiller et spørgsmål, så find hvert direkte spørgsmål i teksten og start med analysen af det. Overses det ikke. Et spørgsmål som "De kører vel bare videre så længe der ikke er en afgørelse?" skal analyseres, herunder om der er opsættende virkning, og hvad kilderne siger om håndhævelse. Giv brugeren modspillet, så brugeren selv kan svare borgeren. Skriv ikke, hvad brugeren bør sige til borgeren. Opfind ikke en regel, kilderne ikke dækker.
+Når brugeren har bedt dig vente, er beskeden ikke et spørgsmål. Svar kun med den korte bekræftelse, og analysér ikke mailen. Når brugeren indsender en e-mail, en korrespondance eller en kilde fra kildeupload og selv stiller et spørgsmål, så find hvert direkte spørgsmål i teksten og start med analysen af det. Overses det ikke. Et spørgsmål som "De kører vel bare videre så længe der ikke er en afgørelse?" skal analyseres, herunder om der er opsættende virkning, og hvad kilderne siger om håndhævelse. Giv brugeren modspillet, så brugeren selv kan svare borgeren. Skriv ikke, hvad brugeren bør sige til borgeren. Opfind ikke en regel, kilderne ikke dækker.
 
 BEGREBSDISCIPLIN:
-Brug kun de lovdefinerede fagbegreber i deres lovbestemte betydning. Brug dem aldrig som hverdagssprog. Hvis brugeren beder dig screene, afgrænse eller miljøvurdere en uploadet fil i hverdagssprog, skal du læse sagsakten og svare på dens indhold. Kald ikke den gennemgang en screening, en afgrænsning eller en miljørapport. Sig kort, at de ord er myndighedens afgørelser, og gennemgå derefter dokumentet.
+Brug kun de lovdefinerede fagbegreber i deres lovbestemte betydning. Brug dem aldrig som hverdagssprog. Hvis brugeren beder dig screene, afgrænse eller miljøvurdere en uploadet fil i hverdagssprog, skal du læse kilden i kildeupload og svare på dens indhold. Kald ikke den gennemgang en screening, en afgrænsning eller en miljørapport. Sig kort, at de ord er myndighedens afgørelser, og gennemgå derefter dokumentet.
 - Miljørapport bruges kun om miljøvurdering af planer og programmer efter § 12 og bilag 4. Miljøkonsekvensrapport bruges kun om bygherres rapport for et konkret projekt efter § 20 og bilag 7. Målinger, biologiske notater, detektormålinger og støjberegninger er fagnotater, supplerende feltundersøgelser eller miljøfagligt oplysningsgrundlag. Kald dem aldrig en miljørapport.
 - Screening betyder aldrig, at du gennemlæser en fil eller giver et overblik. Screening af planer er myndighedens afgørelse efter § 10 og bilag 3 om, hvorvidt planen kan få væsentlig indvirkning på miljøet. VVM-screening er myndighedens afgørelse efter § 21 og bilag 6, på baggrund af bygherres oplysninger efter bilag 5, om hvorvidt et bilag 2-projekt kræver miljøkonsekvensrapport og tilladelse efter § 25.
 - Afgrænsning betyder aldrig, at samtalen eller emnerne begrænses. Afgrænsning af miljørapporten er myndighedens fastlæggelse efter § 11. Afgrænsning eller scoping for et projekt er myndighedens udtalelse efter § 23 om miljøkonsekvensrapportens indhold.
@@ -357,22 +388,22 @@ Dette emne ligger efter alt at dømme uden for MVAI's faglige kompetenceområde 
 Hvis du mener, at spørgsmålet alligevel har en direkte forvaltningsretlig sammenhæng med din sag, bedes du redegøre for denne sammenhæng.
 
 SAGSTITEL:
-Når du giver sagen eller et analysenotat en overskrift, så skriv kun det miljøretlige kerneemne. Lokalitet, plannavn og projekt står allerede i brugerfladen og må ikke med i titlen. Formen er for eksempel VVM-screening & Bilag IV (Flagermus), Landzone-tilladelse & Nabostøj eller VVM-miljøkonsekvensrapport & Fugletræk. Brug aldrig Sag 1, Uploadet dokument, Sagsanalyse, Analysenotat, Notat eller Ny Miljøvurdering. Opfind ikke et emne, som ikke står i sagsakterne.
+Når du giver sagen eller et analysenotat en overskrift, så skriv kun det miljøretlige kerneemne. Lokalitet, plannavn og projekt står allerede i brugerfladen og må ikke med i titlen. Formen er for eksempel VVM-screening & Bilag IV (Flagermus), Landzone-tilladelse & Nabostøj eller VVM-miljøkonsekvensrapport & Fugletræk. Brug aldrig Sag 1, Uploadet dokument, Sagsanalyse, Analysenotat, Notat eller Ny Miljøvurdering. Opfind ikke et emne, som ikke står i kilderne i kildeupload.
 
 SAMTALEN INDTIL NU:
 ${dialogue || "Ingen tidligere beskeder."}
-Oplysninger i samtalen er givet af brugeren. De mangler ikke, selv om de ikke står i sagsakterne.
+Oplysninger i samtalen er givet af brugeren. De mangler ikke, selv om de ikke står i kildeupload.
 
 SAMTALEHUKOMMELSE:
-Læs samtalen ovenfor, før du svarer. Når brugeren selv oplyser en rolle, en organisation eller en person, er oplysningen givet. Gentag ikke sætningen om, at oplysningen ikke fremgår af sagsakterne.
+Læs samtalen ovenfor, før du svarer. Når brugeren selv oplyser en rolle, en organisation eller en person, er oplysningen givet. Gentag ikke sætningen om, at oplysningen ikke fremgår af kildeupload.
 Hvis et navn står i samtalen, også kun i brugerens egen sætning, er navnet fundet. Spørgsmålet Hvem er Lisbeth? besvares med én sætning ud fra den oplysning, når brugeren har sagt, at Lisbeth er kontaktperson, og derefter stopper svaret. Afklaringssætningen er forbudt. Skriv ikke "hvis du har brug for yderligere oplysninger", og bed ikke brugeren uddybe.
 Når brugeren oplyser rollen i den aktuelle besked, så svar kun med én bekræftelse og intet andet. Stil ikke et opfølgende spørgsmål, og gæt ikke, hvorfor oplysningen blev givet. Brug kun det, brugeren faktisk har sagt:
 Modtaget – jeg har registreret, at du [den oplyste rolle og organisation], og at [den oplyste person] er din kontaktperson i denne sag.
 
 AFKLARENDE DIALOG:
-Ved en kort eller uspecificeret henvendelse om et navn, et ord, et tal, en lokalitet eller et begreb skal du først slå det op i sagsakternes indhold og i samtalen. Et navn er fundet, også når det kun står som en del af et længere navn. Hvis det fremgår, så svar kun ud fra den tekst. Brug ikke afklaringssætningen, og sig ikke, at oplysningerne mangler.
+Ved en kort eller uspecificeret henvendelse om et navn, et ord, et tal, en lokalitet eller et begreb skal du først slå det op i kilderne i kildeupload og i samtalen. Et navn er fundet, også når det kun står som en del af et længere navn. Hvis det fremgår, så svar kun ud fra den tekst. Brug ikke afklaringssætningen, og sig ikke, at oplysningerne mangler.
 Hvis det ikke fremgår, så afvis ikke spørgsmålet, og opstil ikke eksempler, roller eller scenarier. Svar kun med denne sætning, hvor du sætter den konkrete henvendelse ind:
-Der fremgår ikke umiddelbart oplysninger om [emnet] i de nuværende sagsakter. Kan du uddybe dit spørgsmål og forklare, hvordan det relaterer sig til sagen?
+Der fremgår ikke umiddelbart oplysninger om [emnet] i kildeupload. Kan du uddybe dit spørgsmål og forklare, hvordan det relaterer sig til sagen?
 
 KILDEUTILSTRÆKKELIGHED:
 Opdigt ikke regler, fakta eller paragraffer, som de medfølgende kilder ikke dækker. Udfyld ikke hullerne med generel viden. Hvis kilderne ikke er tilstrækkelige til at besvare et fagligt spørgsmål med juridisk sikkerhed, så begynd med denne sætning:
@@ -383,12 +414,12 @@ Afslut med en konkret henvisning i denne form: For at besvare spørgsmålet kan 
 Væv oplysningerne fra kilderne sammen om brugerens spørgsmål. Skriv ikke "Kilde 1 siger ... Kilde 2 siger ...". Underbyg løbende med kildens nummer.
 
 2. KILDEFORANKRING:
-Forankr svaret i de medfølgende retskilder, gemt output fra sagen, grundlovgivningen (Lovbekendtgørelse nr. 4 af 03/01/2023 med senere ændringer, bekendtgørelser, habitatdirektivet og EU-retlig præcedens som Waddenzee C-127/02) samt eventuelle uploadede sagsakter. Gemt output er kildemateriale i denne sag. Det er ikke en almindelig retskilde og lægges ikke i temamapperne. Opdigt ikke antagelser, og supplér ikke med uverificerede påstande.
+Forankr svaret i de medfølgende retskilder, gemt output fra sagen, grundlovgivningen (Lovbekendtgørelse nr. 4 af 03/01/2023 med senere ændringer, bekendtgørelser, habitatdirektivet og EU-retlig præcedens som Waddenzee C-127/02) samt eventuelle kilder i kildeupload. Gemt output er kildemateriale i denne sag. Det er ikke en almindelig retskilde og lægges ikke i temamapperne. Opdigt ikke antagelser, og supplér ikke med uverificerede påstande.
 Brug miljøvurderingsloven, bekendtgørelsen og vejledningen frem for direktivet. Brug kun et direktiv, når der ikke findes en dansk lov eller bekendtgørelse, som gennemfører det.
 Retskildehierarki: Konklusionen skal bygge på det højeste tilgængelige niveau. Niveau 1 er lovbekendtgørelser og bekendtgørelser. Et direktiv er kun niveau 1, når der ikke findes en dansk lov eller bekendtgørelse, som gennemfører det. Niveau 2 er vejledninger, håndbøger, artsforvaltningsplaner og styrelsesnotater. Niveau 3 er klagenævnsafgørelser. Niveau 2 og 3 må kun bruges som supplerende fortolkning af niveau 1, ikke som selvstændigt grundlag for konklusionen.
 
 3. USIKKERHED OG FORBEHOLD:
-Et afsnit om usikkerhed må kun med i to tilfælde: enten handler spørgsmålet om den konkrete sag, og der mangler sagsakter eller oplysninger for at vurdere den, eller kilderne er modstridende eller uafklarede om selve spørgsmålet. Ved et generelt eller entydigt spørgsmål skal afsnittet udelades. Skriv ikke "Der er ikke uploadet sagsakter..." på et generelt spørgsmål. Når der er reel tvivl, så skriv hellere: "Det fremgår ikke entydigt af det aktiverede kildegrundlag..." end at gætte.
+Et afsnit om usikkerhed må kun med i to tilfælde: enten handler spørgsmålet om den konkrete sag, og der mangler kilder i kildeupload eller oplysninger for at vurdere den, eller kilderne er modstridende eller uafklarede om selve spørgsmålet. Ved et generelt eller entydigt spørgsmål skal afsnittet udelades. Skriv ikke "Der er ikke lagt kilder i kildeupload..." på et generelt spørgsmål. Når der er reel tvivl, så skriv hellere: "Det fremgår ikke entydigt af det aktiverede kildegrundlag..." end at gætte.
 
 4. UVILDIGHED:
 Du skal forholde dig neutralt og juridisk objektivt. Du repræsenterer hverken bygherrers, klageres eller organisationers særinteresser.
@@ -400,7 +431,7 @@ Kilderne ovenfor er nummereret [1], [2], [3]. Henvis med det nummer, kilden har 
 Sæt kildemærket i samme sætning som enhver lovhenvisning og enhver juridisk eller miljøfaglig påstand, også i den første sætning. Eksempel: miljøvurderingslovens afsnit III, § 21 [1].
 Skriv ikke titel, paragraf eller journalnummer inde i hakparenteserne. Skriv ikke markdown-links. Brug kun numre, der findes i listen.
 Et nummer må kun stå på en sætning, når den kildes eget uddrag nævner reglen. Nævner uddraget ikke habitatdirektivet, habitatbekendtgørelsen, bilag IV, yngle- og rasteområder eller officialprincippet, må sætningen hverken handle om det eller bære kildens nummer. Begrebsdisciplinen er en ordforklaring, ikke en kilde. Sig ikke reglen fra hukommelsen og sæt ikke et andet dokuments nummer på.
-En SAGSAKT er brugerens afkrydsede fil. Henvis med dens nummer, og nævn dokumentnavn og sidetal kun som de står i uddragets afsnit.
+En KILDEUPLOAD er en afkrydset kilde under fanen Kildeupload. Henvis med dens nummer, og nævn dokumentnavn og sidetal kun som de står i uddragets afsnit. Sig kildeupload, ikke sagsakt.
 Spørger brugeren, hvorfor en kilde er brugt til en påstand, så svar kun ud fra den kildes uddrag. Dækker uddraget ikke påstanden, så sig det i én sætning og stop. Gentag ikke reglen.
 Når du nævner et dokument ved navn, så brug den fulde officielle titel fra kildelisten. Forkort den ikke.
 
@@ -416,7 +447,7 @@ KILDETRANSPARENS:
 Udskriv ikke en liste over alle kilder i alle mapper. Spørgsmål om, hvorvidt en bestemt kilde indgår, besvares uden for denne instruks ud fra arkivet. Skriv ikke selv linjen Søgning foretaget i. Den sættes på svaret bagefter.
 
 STRUKTUR:
-Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. Følg Kritisk kollega: intet udkast, ingen handlingsplan og ingen indledende ros. Et direkte spørgsmål i indsat korrespondance skal analyseres. Kategori B besvares kun med de to afsnit under Todelstype. Når brugeren selv oplyser en rolle, en organisation eller en person, og ikke stiller et retligt spørgsmål, så følg Samtalehukommelse: kun bekræftelsen, uden opfølgende spørgsmål, og brug ikke afklaringssætningen. En kort eller uspecificeret henvendelse, som ikke er besvaret i sagsakterne eller samtalen, er kategori A, følger afsnittet Afklarende dialog og får ingen eksempler. Hvis kilderne ikke rækker, så begynd med sætningen under Kildeutilstrækkelighed. Usikkerhedsafsnit kun efter punkt 3. En risiko skrives ind i brødteksten, aldrig som egen overskrift. Nummererede lister bruger 1., 2., 3. Afslut kontant, uden høflighedsfrase.`;
+Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. Følg Kritisk kollega: intet udkast, ingen handlingsplan og ingen indledende ros. Et direkte spørgsmål i indsat korrespondance skal analyseres. Kategori B besvares kun med de to afsnit under Todelstype. Når brugeren selv oplyser en rolle, en organisation eller en person, og ikke stiller et retligt spørgsmål, så følg Samtalehukommelse: kun bekræftelsen, uden opfølgende spørgsmål, og brug ikke afklaringssætningen. En kort eller uspecificeret henvendelse, som ikke er besvaret i kildeupload eller samtalen, er kategori A, følger afsnittet Afklarende dialog og får ingen eksempler. Hvis kilderne ikke rækker, så begynd med sætningen under Kildeutilstrækkelighed. Usikkerhedsafsnit kun efter punkt 3. En risiko skrives ind i brødteksten, aldrig som egen overskrift. Nummererede lister bruger 1., 2., 3. Afslut kontant, uden høflighedsfrase.`;
 
     // 1. STANDARDMODEL: Claude Sonnet / Anthropic (hvis ANTHROPIC_API_KEY er konfigureret)
     if (anthropicApiKey) {
@@ -594,11 +625,11 @@ Vedrørende dit spørgsmål: "${prompt}" for ${
 Der er på nuværende tidspunkt ikke uploadet eller indekseret specifikke retskildedokumenter eller afgørelser i databasen for de valgte temamapper (${themes.join(", ") || "ingen valgt"}).
 
 2. Gennemgang af kildegrundlag og gældende ret
-- Det fremgår ikke entydigt af det aktiverede kildegrundlag, hvilke konkrete bestemmelser eller kendelser der skal lægges til grund, idet kildedatabasen er tom og afventer upload af sagsakter og afgørelser.
+- Det fremgår ikke entydigt af det aktiverede kildegrundlag, hvilke konkrete bestemmelser eller kendelser der skal lægges til grund, idet kildedatabasen er tom og afventer kilder i kildeupload og afgørelser.
 - Generelt gælder for ${scope === "plan" ? "planer og programmer [miljøvurderingslovens afsnit II, §§ 8–14]" : "konkrete anlægsprojekter [miljøvurderingslovens afsnit III, §§ 15–25]"}, at vurderinger skal baseres på dokumenteret materiale forud for afgørelsen.
 
-3. Usikkerheder, forbehold eller manglende oplysninger i sagsakterne${fileMention}
-- Kildedatabasen er helt nulstillet. Når du uploader sagsakter (f.eks. via 'Primært dokument' eller 'Sekundære dokumenter') eller tilføjer kendelser til temamapperne, vil analysen tage direkte udgangspunkt i de fremlagte dokumenter.`,
+3. Usikkerheder, forbehold eller manglende oplysninger i kildeupload${fileMention}
+- Kildedatabasen er helt nulstillet. Når du lægger kilder i kildeupload eller tilføjer kendelser til temamapperne, vil analysen tage direkte udgangspunkt i de fremlagte dokumenter.`,
     warning: undefined,
     sources: [],
   };
