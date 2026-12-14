@@ -3,6 +3,7 @@ type GuardableSource = {
   citation?: string;
   lawSection?: string;
   textSnippet?: string;
+  sourceType?: string;
 };
 
 const INSUFFICIENT =
@@ -199,4 +200,39 @@ export function guardCitations(text: string, sources: GuardableSource[]): string
 
   if (!/[a-zæøå]/i.test(rewritten)) return INSUFFICIENT;
   return rewritten;
+}
+
+function titleStem(title: string): string {
+  return title.trim().toLowerCase().replace(/\.(pdf|docx|doc|odt|txt|rtf)$/i, "");
+}
+
+export function markFileCitations(text: string, sources: GuardableSource[]): string {
+  const titles: { keys: string[]; number: number }[] = [];
+  const seen = new Set<string>();
+  sources.forEach((source, index) => {
+    if (source.sourceType !== "sagsakt") return;
+    const title = (source.title || "").trim();
+    if (title.length < 4) return;
+    const stem = titleStem(title);
+    if (seen.has(stem)) return;
+    seen.add(stem);
+    titles.push({ keys: [title.toLowerCase(), stem], number: index + 1 });
+  });
+  if (!titles.length) return text;
+
+  let current: number | null = null;
+  return text
+    .split("\n")
+    .map((line) => {
+      const plain = line.trim().toLowerCase().replace(/^[#*_]+|[#*_]+$/g, "").trim();
+      const heading = titles.find((item) => item.keys.includes(plain));
+      if (heading) {
+        current = heading.number;
+        return line;
+      }
+      if (!line.trim() || current == null || /\[\d{1,2}\]/.test(line)) return line;
+      const stamped = line.replace(/([.!?])(?=\s+[A-ZÆØÅ]|\s*$)/g, ` [${current}]$1`);
+      return stamped === line ? `${line} [${current}]` : stamped;
+    })
+    .join("\n");
 }
