@@ -116,6 +116,16 @@ function message(value: unknown): StoredMessage | null {
 }
 
 // Bekræftelsen før upload er givet én gang. En gul boks, der allerede er gemt, skal ikke vises igen ved genindlæsning.
+export function mergeRoomMessages(stored: StoredMessage[], incoming: StoredMessage[]): StoredMessage[] {
+  const incomingIds = new Set(incoming.map((item) => item.id));
+  const storedIds = new Set(stored.map((item) => item.id));
+  const merged = stored.map((item) => incoming.find((next) => next.id === item.id) ?? item);
+  for (const item of incoming) {
+    if (!storedIds.has(item.id)) merged.push(item);
+  }
+  return merged;
+}
+
 export function rememberedPersonalDataFile<T extends { personalData?: string; personalDataAccepted?: boolean; included: boolean }>(
   file: T,
   uploadConfirmed: boolean
