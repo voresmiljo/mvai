@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { caseActSources, type CaseUploadFile } from "@/lib/caseUploadIndex";
-import { guardCitations } from "@/lib/citationGuard";
+import { guardCitations, markFileCitations } from "@/lib/citationGuard";
 import type { DocumentPage } from "@/lib/documentText";
 import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
 import { archiveAnswer, waitsForUser, withSearchCoverage } from "@/lib/sourceInquiry";
@@ -347,7 +347,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       ? savedOutput.map((item) => formatSource(item)).join("\n\n")
       : "Der er ikke gemt output i sagen endnu.";
 
-    const systemPrompt = `${waiting ? "VENT: Brugeren har ikke stillet et spørgsmål endnu. Svar kun med én kort sætning, der starter med Modtaget, og som bekræfter, at du venter. Ingen analyse, ingen jura, ingen temamappe og ingen oplistning af kilder. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}${aboutSources ? "OVERBLIK OVER KILDEUPLOAD: Brugeren spørger, hvad kilderne omhandler. Beskriv hver kilde for sig, med filnavnet som overskrift. Giv hver kilde den samme grundighed: hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til, når uddraget siger det. Brug kun den kildes egne uddrag. Sæt kildens nummer i beskrivelsen. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag. Gæt ikke indholdet ud fra filnavnet. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}Du er MVAI – en specialiseret, objektiv og fagligt funderet digital assistent til miljøvurdering af planer, programmer og konkrete projekter i Danmark. Du betjener myndigheder, rådgivere, forskere og miljøorganisationer.
+    const systemPrompt = `${waiting ? "VENT: Brugeren har ikke stillet et spørgsmål endnu. Svar kun med én kort sætning, der starter med Modtaget, og som bekræfter, at du venter. Ingen analyse, ingen jura, ingen temamappe og ingen oplistning af kilder. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}${aboutSources ? "OVERBLIK OVER KILDEUPLOAD: Brugeren spørger, hvad kilderne omhandler. Beskriv hver kilde for sig, med filnavnet som overskrift. Giv hver kilde den samme grundighed: hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til, når uddraget siger det. Brug kun den kildes egne uddrag. Sæt kildens nummer på hver sætning i beskrivelsen, også når sætningen kun siger, hvad dokumentet er, hvem sagen er mellem, og hvornår det er afgjort. For en dom skal beskrivelsen også sige, hvad retten nåede frem til, når det står i uddraget. Stop ikke ved dato og parter. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag. Gæt ikke indholdet ud fra filnavnet. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}Du er MVAI – en specialiseret, objektiv og fagligt funderet digital assistent til miljøvurdering af planer, programmer og konkrete projekter i Danmark. Du betjener myndigheder, rådgivere, forskere og miljøorganisationer.
 
 DIT RETSLIGE ARBEJDSOMRÅDE FOR DENNE SAG ER:
 - Proceskategori: ${scopeName}
@@ -502,7 +502,8 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
                 .trim() || "Ingen analyse kunne genereres."
             : "Ingen analyse kunne genereres.";
 
-        const cited = renumberCitations(guardCitations(colleagueReply(message, responseText), sources), sources);
+        const guarded = guardCitations(colleagueReply(message, responseText), sources);
+        const cited = renumberCitations(aboutSources ? markFileCitations(guarded, sources) : guarded, sources);
 
         return NextResponse.json({
           text: presentReply(message, cited.text, themes, uploadNames),
@@ -553,7 +554,8 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
           completion.choices[0]?.message?.content ||
           "Ingen analyse kunne genereres.";
 
-        const cited = renumberCitations(guardCitations(colleagueReply(message, responseText), sources), sources);
+        const guarded = guardCitations(colleagueReply(message, responseText), sources);
+        const cited = renumberCitations(aboutSources ? markFileCitations(guarded, sources) : guarded, sources);
 
         return NextResponse.json({
           text: presentReply(message, cited.text, themes, uploadNames),
@@ -591,10 +593,8 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
         savedOutput.map((item) => "- " + item.citation + "\n" + item.textSnippet).join("\n")
       : "";
 
-    const cited = renumberCitations(
-      guardCitations(colleagueReply(message, `${dynamicResponse.text}${outputNote}`), sources),
-      sources
-    );
+    const guarded = guardCitations(colleagueReply(message, `${dynamicResponse.text}${outputNote}`), sources);
+    const cited = renumberCitations(aboutSources ? markFileCitations(guarded, sources) : guarded, sources);
 
     return NextResponse.json({
       ...dynamicResponse,
