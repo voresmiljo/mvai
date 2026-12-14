@@ -12,7 +12,8 @@ import { personalDataFound, personalDataLabel, scanPersonalData } from "@/lib/pe
 import { isPlaceholderTitle } from "@/lib/caseTitles";
 import { downloadNote } from "@/lib/noteDownload";
 import { asksToCreateOutput, createdOutputTitle, isOutputSaveOnly, outputDraft, resumeText } from "@/lib/outputSave";
-import { asksAboutUploads, pagesForOverview, textForOverview } from "@/lib/uploadChunks";
+import { modelDialogue } from "@/lib/chatTurns";
+import { asksAboutUploads, pagesForOverview, pagesForQuestion, textForOverview, textForQuestion } from "@/lib/uploadChunks";
 import { sourceFileTitle } from "@/lib/sourceSummary";
 import { buildQuestion } from "@/lib/promptSupport";
 import { INITIAL_CASES } from "@/lib/casesData";
@@ -830,9 +831,12 @@ export function CaseWorkspace({
     const filePayload = (file: { id: string; text?: string }) => {
       const pages = filePagesRef.current.get(file.id) || [];
       const text = fileTextRef.current.get(file.id) || file.text || "";
-      if (!overview) return { text, pages };
-      if (pages.length) return { text: "", pages: pagesForOverview(pages) };
-      return { text: textForOverview(text), pages: [] };
+      if (overview) {
+        if (pages.length) return { text: "", pages: pagesForOverview(pages) };
+        return { text: textForOverview(text), pages: [] };
+      }
+      if (pages.length) return { text: "", pages: pagesForQuestion(pages, userText) };
+      return { text: textForQuestion(text, userText), pages: [] };
     };
 
     try {
@@ -865,7 +869,7 @@ export function CaseWorkspace({
             ...(filesRef.current.primary ? [filesRef.current.primary.name] : []),
             ...filesRef.current.secondary.map((file) => file.name),
           ],
-          history: overview ? [] : messages.slice(-20).map((m) => ({ sender: m.sender, text: m.text })),
+          history: overview ? [] : modelDialogue(messages),
           output: overview
             ? []
             : generatedNotes
