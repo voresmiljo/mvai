@@ -455,6 +455,10 @@ Udskriv ikke en liste over alle kilder i alle mapper. Spørgsmål om, hvorvidt e
 STRUKTUR:
 ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under Overblik." : "Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder."} Følg Kritisk kollega: intet udkast, ingen handlingsplan og ingen indledende ros. Et direkte spørgsmål i indsat korrespondance skal analyseres. Kategori B besvares kun med de to afsnit under Todelstype. Når brugeren selv oplyser en rolle, en organisation eller en person, og ikke stiller et retligt spørgsmål, så følg Samtalehukommelse: kun bekræftelsen, uden opfølgende spørgsmål, og brug ikke afklaringssætningen. En kort eller uspecificeret henvendelse, som ikke er besvaret i kildeupload eller samtalen, er kategori A, følger afsnittet Afklarende dialog og får ingen eksempler. Hvis kilderne ikke rækker, så begynd med sætningen under Kildeutilstrækkelighed. Usikkerhedsafsnit kun efter punkt 3. En risiko skrives ind i brødteksten, aldrig som egen overskrift. Nummererede lister bruger 1., 2., 3. Afslut kontant, uden høflighedsfrase.`;
 
+    const modelPrompt = aboutSources
+      ? `Du beskriver de kilder, brugeren har lagt under fanen Kildeupload. Skriv kort på dansk. For hver kilde: filnavnet som overskrift, derefter hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til. For en dom skal rettens resultat med. Det står ofte i uddraget lige før den sidste korte linje. Stop ikke ved dato og parter. Brug kun uddraget. Sæt kildens nummer på hver sætning. Sig kildeupload, ikke sagsakt. Gæt ikke indholdet ud fra filnavnet. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag.\n\nKILDEUPLOAD:\n${fileContext}\n\nUDDRAG:\n${sourcesContext}`
+      : systemPrompt;
+
     // 1. STANDARDMODEL: Claude Sonnet / Anthropic (hvis ANTHROPIC_API_KEY er konfigureret)
     if (anthropicApiKey) {
       try {
@@ -480,14 +484,13 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
         const anthropicResponse = await anthropic.messages.create(
           {
             model,
-            max_tokens: 2500,
+            max_tokens: aboutSources ? 900 : 2500,
             temperature: 0.2,
-            system: systemPrompt,
-            output_config: { effort: "medium" },
-            messages: [
-              ...conversationHistory,
-              { role: "user", content: message },
-            ],
+            system: modelPrompt,
+            output_config: { effort: aboutSources ? "low" : "medium" },
+            messages: aboutSources
+              ? [{ role: "user", content: message }]
+              : [...conversationHistory, { role: "user", content: message }],
           },
           { signal: modelSignal() }
         );
@@ -533,11 +536,13 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
         const openai = new OpenAI({ apiKey: openaiApiKey.trim(), timeout: MODEL_WAIT_MS });
 
         const formattedMessages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-          { role: "system", content: systemPrompt },
-          ...history.slice(-20).map((h) => ({
-            role: h.sender === "user" ? ("user" as const) : ("assistant" as const),
-            content: h.text,
-          })),
+          { role: "system", content: modelPrompt },
+          ...(aboutSources
+            ? []
+            : history.slice(-20).map((h) => ({
+                role: h.sender === "user" ? ("user" as const) : ("assistant" as const),
+                content: h.text,
+              }))),
           { role: "user", content: message },
         ];
 
