@@ -68,6 +68,24 @@ function mentions(words: string[], word: string): boolean {
   return words.some((item) => sameWord(item, word));
 }
 
+export function asksAboutUploads(message: string): boolean {
+  const text = message.replace(/\s+/g, " ").trim();
+  if (!text || text.length > 400) return false;
+  if (!/(?:omhandler|handler om|hvad (?:er|gælder)|beskriv|gennemg(?:å|aa)|overblik|indholdet af)/i.test(text)) return false;
+  return /(?:kilde|dokument|fil|upload)/i.test(text);
+}
+
+export function overviewChunks(chunks: UploadChunk[], keep = 3): UploadChunk[] {
+  if (chunks.length <= keep) return chunks.slice();
+  const first = chunks[0];
+  const last = chunks[chunks.length - 1];
+  const middle = chunks[Math.floor(chunks.length / 2)];
+  const picked = [first];
+  if (last !== first) picked.push(last);
+  if (picked.length < keep && middle !== first && middle !== last) picked.push(middle);
+  return picked.slice(0, keep);
+}
+
 export function nameOverlap(question: string, fileName: string): number {
   const asked = tokens(question);
   const name = tokens(fileName);

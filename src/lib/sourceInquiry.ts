@@ -1,4 +1,5 @@
 import { THEME_FOLDERS } from "@/lib/themeFolders";
+import { asksAboutUploads } from "@/lib/uploadChunks";
 import { supabase } from "@/lib/supabase";
 
 const STOP = new Set([
@@ -173,7 +174,7 @@ export function waitsForUser(message: string): boolean {
 
 export function withSearchCoverage(text: string, themes: string[], uploads: string[] = [], message = ""): string {
   const folded = foldRiskIntoBody(text).replace(/\n*_?Søgning foretaget i:[^\n]*_?\s*$/i, "").trim();
-  if (waitsForUser(message)) return folded;
+  if (waitsForUser(message) || asksAboutUploads(message)) return folded;
   if (
     /^(?:Dette emne ligger efter alt at dømme uden for|Modtaget – jeg har registreret|Der fremgår ikke umiddelbart oplysninger)/.test(
       folded

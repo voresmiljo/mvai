@@ -6,6 +6,7 @@ import { guardCitations } from "@/lib/citationGuard";
 import type { DocumentPage } from "@/lib/documentText";
 import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
 import { archiveAnswer, waitsForUser, withSearchCoverage } from "@/lib/sourceInquiry";
+import { asksAboutUploads } from "@/lib/uploadChunks";
 import { uploadListAnswer } from "@/lib/uploadList";
 import { asksToCreateOutput, resumeText } from "@/lib/outputSave";
 import { THEME_FOLDERS } from "@/lib/themeFolders";
@@ -276,8 +277,9 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     // Hent retskilder via semantisk vektorsøgning i Supabase.
     // En besked, der beder om at vente, er ikke et spørgsmål og søger ikke.
     const waiting = waitsForUser(message);
+    const aboutSources = asksAboutUploads(message);
     const modelSignal = () => AbortSignal.any([req.signal, AbortSignal.timeout(MODEL_WAIT_MS)]);
-    const foundSources = waiting
+    const foundSources = waiting || aboutSources
       ? { sources: [], omitted: [] }
       : await searchSupabaseLegalSources(message, scope, themes, req.signal);
     const retrievedSources = foundSources.sources.slice(0, 5);
@@ -297,7 +299,9 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
         ).slice(0, 12);
     if (req.signal.aborted) return new Response(null, { status: 499 });
     const outputSlots = Math.max(0, 8 - retrievedSources.length);
-    const savedOutput = (Array.isArray(output) ? output : [])
+    const savedOutput = waiting || aboutSources
+      ? []
+      : (Array.isArray(output) ? output : [])
       .filter((item) => item && typeof item.title === "string" && typeof item.content === "string" && item.content.trim())
       .slice(0, outputSlots)
       .map((item, index) => ({
@@ -328,10 +332,12 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
 
     const sourcesContext = waiting
       ? "Der er ikke søgt, fordi brugeren har bedt om at vente."
-      : citedMaterial.length > 0
-        ? citedMaterial.map((item) => formatSource(item)).join("\n\n")
-        : "Søgningen i grundmappen og temamapperne fandt ingen chunks.";
-    const legalSearchNote = waiting || retrievedSources.length > 0
+      : aboutSources && citedMaterial.length === 0
+        ? "Der er ikke et læsbart uddrag fra kilderne i kildeupload."
+        : citedMaterial.length > 0
+          ? citedMaterial.map((item) => formatSource(item)).join("\n\n")
+          : "Søgningen i grundmappen og temamapperne fandt ingen chunks.";
+    const legalSearchNote = waiting || aboutSources || retrievedSources.length > 0
       ? ""
       : uploadSources.length > 0 || savedOutput.length > 0
         ? "Søgningen i grundmappen og temamapperne fandt ingen chunks. Besvar ikke et retligt spørgsmål ud fra love, direktiver eller principper, der kun står i denne instruks. Svar kun ud fra kilderne i kildeupload og det gemte output."
@@ -341,7 +347,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       ? savedOutput.map((item) => formatSource(item)).join("\n\n")
       : "Der er ikke gemt output i sagen endnu.";
 
-    const systemPrompt = `${waiting ? "VENT: Brugeren har ikke stillet et spørgsmål endnu. Svar kun med én kort sætning, der starter med Modtaget, og som bekræfter, at du venter. Ingen analyse, ingen jura, ingen temamappe og ingen oplistning af kilder. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}Du er MVAI – en specialiseret, objektiv og fagligt funderet digital assistent til miljøvurdering af planer, programmer og konkrete projekter i Danmark. Du betjener myndigheder, rådgivere, forskere og miljøorganisationer.
+    const systemPrompt = `${waiting ? "VENT: Brugeren har ikke stillet et spørgsmål endnu. Svar kun med én kort sætning, der starter med Modtaget, og som bekræfter, at du venter. Ingen analyse, ingen jura, ingen temamappe og ingen oplistning af kilder. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}${aboutSources ? "OVERBLIK OVER KILDEUPLOAD: Brugeren spørger, hvad kilderne omhandler. Beskriv hver kilde for sig, med filnavnet som overskrift. Giv hver kilde den samme grundighed: hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til, når uddraget siger det. Brug kun den kildes egne uddrag. Sæt kildens nummer i beskrivelsen. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag. Gæt ikke indholdet ud fra filnavnet. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}Du er MVAI – en specialiseret, objektiv og fagligt funderet digital assistent til miljøvurdering af planer, programmer og konkrete projekter i Danmark. Du betjener myndigheder, rådgivere, forskere og miljøorganisationer.
 
 DIT RETSLIGE ARBEJDSOMRÅDE FOR DENNE SAG ER:
 - Proceskategori: ${scopeName}
@@ -447,7 +453,7 @@ KILDETRANSPARENS:
 Udskriv ikke en liste over alle kilder i alle mapper. Spørgsmål om, hvorvidt en bestemt kilde indgår, besvares uden for denne instruks ud fra arkivet. Skriv ikke selv linjen Søgning foretaget i. Den sættes på svaret bagefter.
 
 STRUKTUR:
-Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder. Følg Kritisk kollega: intet udkast, ingen handlingsplan og ingen indledende ros. Et direkte spørgsmål i indsat korrespondance skal analyseres. Kategori B besvares kun med de to afsnit under Todelstype. Når brugeren selv oplyser en rolle, en organisation eller en person, og ikke stiller et retligt spørgsmål, så følg Samtalehukommelse: kun bekræftelsen, uden opfølgende spørgsmål, og brug ikke afklaringssætningen. En kort eller uspecificeret henvendelse, som ikke er besvaret i kildeupload eller samtalen, er kategori A, følger afsnittet Afklarende dialog og får ingen eksempler. Hvis kilderne ikke rækker, så begynd med sætningen under Kildeutilstrækkelighed. Usikkerhedsafsnit kun efter punkt 3. En risiko skrives ind i brødteksten, aldrig som egen overskrift. Nummererede lister bruger 1., 2., 3. Afslut kontant, uden høflighedsfrase.`;
+${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under Overblik." : "Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder."} Følg Kritisk kollega: intet udkast, ingen handlingsplan og ingen indledende ros. Et direkte spørgsmål i indsat korrespondance skal analyseres. Kategori B besvares kun med de to afsnit under Todelstype. Når brugeren selv oplyser en rolle, en organisation eller en person, og ikke stiller et retligt spørgsmål, så følg Samtalehukommelse: kun bekræftelsen, uden opfølgende spørgsmål, og brug ikke afklaringssætningen. En kort eller uspecificeret henvendelse, som ikke er besvaret i kildeupload eller samtalen, er kategori A, følger afsnittet Afklarende dialog og får ingen eksempler. Hvis kilderne ikke rækker, så begynd med sætningen under Kildeutilstrækkelighed. Usikkerhedsafsnit kun efter punkt 3. En risiko skrives ind i brødteksten, aldrig som egen overskrift. Nummererede lister bruger 1., 2., 3. Afslut kontant, uden høflighedsfrase.`;
 
     // 1. STANDARDMODEL: Claude Sonnet / Anthropic (hvis ANTHROPIC_API_KEY er konfigureret)
     if (anthropicApiKey) {
