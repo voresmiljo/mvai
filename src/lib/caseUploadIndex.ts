@@ -2,7 +2,7 @@ import type { DocumentPage } from "@/lib/documentText";
 import { getSessionUser } from "@/lib/session";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { RetrievedSource } from "@/lib/vectorSearch";
-import { chunksFromPages, nameOverlap, searchChunksFromPages, selectUploadChunks, type UploadChunk } from "@/lib/uploadChunks";
+import { asksAboutUploads, chunksFromPages, nameOverlap, overviewChunks, searchChunksFromPages, selectUploadChunks, type UploadChunk } from "@/lib/uploadChunks";
 import OpenAI from "openai";
 
 const CASE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -178,6 +178,19 @@ export async function caseActSources(input: {
 }): Promise<RetrievedSource[]> {
   const files = input.files.filter((file) => file.id && file.name).slice(0, CASE_FILE_CAP);
   if (!files.length) return [];
+  if (asksAboutUploads(input.question)) {
+    const groups = files.map((file) => overviewChunks(searchChunksFromPages(file.id, file.name, file.pages)));
+    const picked: RetrievedSource[] = [];
+    for (let slot = 0; slot < 3 && picked.length < CASE_SOURCE_CAP; slot += 1) {
+      for (const group of groups) {
+        const chunk = group[slot];
+        if (!chunk) continue;
+        picked.push(uploadChunkSource(chunk, 80));
+        if (picked.length >= CASE_SOURCE_CAP) return picked;
+      }
+    }
+    return picked;
+  }
   const ordered = files
     .map((file, index) => ({ file, index }))
     .sort((left, right) => nameOverlap(input.question, right.file.name) - nameOverlap(input.question, left.file.name) || right.index - left.index)
