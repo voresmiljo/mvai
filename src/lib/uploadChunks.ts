@@ -68,6 +68,17 @@ function mentions(words: string[], word: string): boolean {
   return words.some((item) => sameWord(item, word));
 }
 
+export function pagesForOverview<T>(pages: T[]): T[] {
+  if (pages.length <= 4) return pages;
+  return [...pages.slice(0, 2), ...pages.slice(-2)];
+}
+
+export function textForOverview(text: string): string {
+  const clean = text.trim();
+  if (clean.length <= 7000) return clean;
+  return `${clean.slice(0, 3500)}\n\n${clean.slice(-3500)}`;
+}
+
 export function asksAboutUploads(message: string): boolean {
   const text = message.replace(/\s+/g, " ").trim();
   if (!text || text.length > 400) return false;

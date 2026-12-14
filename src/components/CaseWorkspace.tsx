@@ -12,6 +12,7 @@ import { personalDataFound, personalDataLabel, scanPersonalData } from "@/lib/pe
 import { isPlaceholderTitle } from "@/lib/caseTitles";
 import { downloadNote } from "@/lib/noteDownload";
 import { asksToCreateOutput, createdOutputTitle, isOutputSaveOnly, outputDraft, resumeText } from "@/lib/outputSave";
+import { asksAboutUploads, pagesForOverview, textForOverview } from "@/lib/uploadChunks";
 import { sourceFileTitle } from "@/lib/sourceSummary";
 import { buildQuestion } from "@/lib/promptSupport";
 import { INITIAL_CASES } from "@/lib/casesData";
@@ -825,6 +826,15 @@ export function CaseWorkspace({
 
     if (!stillGoing() || saveOnly) return;
 
+    const overview = asksAboutUploads(userText);
+    const filePayload = (file: { id: string; text?: string }) => {
+      const pages = filePagesRef.current.get(file.id) || [];
+      const text = fileTextRef.current.get(file.id) || file.text || "";
+      if (!overview) return { text, pages };
+      if (pages.length) return { text: "", pages: pagesForOverview(pages) };
+      return { text: textForOverview(text), pages: [] };
+    };
+
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
@@ -841,8 +851,7 @@ export function CaseWorkspace({
             ? {
                 id: filesRef.current.primary.id,
                 name: filesRef.current.primary.name,
-                text: fileTextRef.current.get(filesRef.current.primary.id) || filesRef.current.primary.text || "",
-                pages: filePagesRef.current.get(filesRef.current.primary.id) || [],
+                ...filePayload(filesRef.current.primary),
               }
             : null,
           supplementaryFiles: filesRef.current.secondary
@@ -850,15 +859,16 @@ export function CaseWorkspace({
             .map((file) => ({
               id: file.id,
               name: file.name,
-              text: fileTextRef.current.get(file.id) || file.text || "",
-              pages: filePagesRef.current.get(file.id) || [],
+              ...filePayload(file),
             })),
           uploads: [
             ...(filesRef.current.primary ? [filesRef.current.primary.name] : []),
             ...filesRef.current.secondary.map((file) => file.name),
           ],
-          history: messages.slice(-20).map((m) => ({ sender: m.sender, text: m.text })),
-          output: generatedNotes
+          history: overview ? [] : messages.slice(-20).map((m) => ({ sender: m.sender, text: m.text })),
+          output: overview
+            ? []
+            : generatedNotes
             .filter((note) => note.included)
             .map((note) => ({
               id: note.id,
