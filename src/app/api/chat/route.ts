@@ -14,7 +14,6 @@ import { THEME_FOLDERS } from "@/lib/themeFolders";
 import { searchSupabaseLegalSources } from "@/lib/vectorSearch";
 
 export const maxDuration = 300;
-export const dynamic = "force-dynamic";
 
 export function renumberCitations<T>(text: string, sources: T[]): { text: string; sources: T[] } {
   const order: number[] = [];
