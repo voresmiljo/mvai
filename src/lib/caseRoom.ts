@@ -115,11 +115,24 @@ function message(value: unknown): StoredMessage | null {
   };
 }
 
-// Bekræftelsen før upload er givet én gang. En gul boks, der allerede er gemt, skal ikke vises igen ved genindlæsning.
+function keptMessage(stored: StoredMessage, incoming: StoredMessage): StoredMessage {
+  if (incoming.text.length < stored.text.length) return stored;
+  return {
+    ...incoming,
+    sources: incoming.sources?.length ? incoming.sources : stored.sources,
+    omittedSources: incoming.omittedSources?.length ? incoming.omittedSources : stored.omittedSources,
+    warning: incoming.warning || stored.warning,
+    modelUsed: incoming.modelUsed || stored.modelUsed,
+  };
+}
+
+// Samme besked beholdes. En kortere udgave erstatter ikke svaret, og en ny besked lægges til.
 export function mergeRoomMessages(stored: StoredMessage[], incoming: StoredMessage[]): StoredMessage[] {
-  const incomingIds = new Set(incoming.map((item) => item.id));
   const storedIds = new Set(stored.map((item) => item.id));
-  const merged = stored.map((item) => incoming.find((next) => next.id === item.id) ?? item);
+  const merged = stored.map((item) => {
+    const next = incoming.find((candidate) => candidate.id === item.id);
+    return next ? keptMessage(item, next) : item;
+  });
   for (const item of incoming) {
     if (!storedIds.has(item.id)) merged.push(item);
   }

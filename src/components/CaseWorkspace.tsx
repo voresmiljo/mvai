@@ -621,22 +621,43 @@ export function CaseWorkspace({
     if (!prepared || prepared.canonical === lastSavedRoom.current) return Promise.resolve();
     const sent = prepared.canonical;
     const baseSavedAt = roomBaseRef.current;
-    return fetch(`/api/cases/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        room: JSON.parse(prepared.stamped) as CaseRoom,
-        primaryDocument: roomStateRef.current.primaryFile?.name ?? null,
-        baseSavedAt,
-      }),
-      keepalive,
-    })
+    const primaryDocument = roomStateRef.current.primaryFile?.name ?? null;
+    let room = JSON.parse(prepared.stamped) as CaseRoom;
+    let mergeMessages = false;
+    // Browseren sender højst 64 KB med keepalive. Den fulde samtale gemmes derfor som et almindeligt kald.
+    if (keepalive && new TextEncoder().encode(prepared.stamped).length > 48_000) {
+      room = {
+        ...room,
+        messages: room.messages.slice(-4).map((item) => ({
+          id: item.id,
+          sender: item.sender,
+          timestamp: item.timestamp,
+          text: item.text.slice(0, 4000),
+          warning: item.warning,
+          modelUsed: item.modelUsed,
+        })),
+        notes: [],
+      };
+      mergeMessages = true;
+    }
+    const body = JSON.stringify({ room, primaryDocument, baseSavedAt, mergeMessages });
+    const stay = keepalive && new TextEncoder().encode(body).length <= 60_000;
+    const post = (withKeepalive: boolean) =>
+      fetch(`/api/cases/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body,
+        keepalive: withKeepalive,
+      });
+    return post(stay)
+      .catch(() => (stay ? post(false) : Promise.reject(new Error("save"))))
       .then(async (res) => {
         if (!res.ok) return;
         const data = await res.json().catch(() => ({}));
         if (typeof data.savedAt === "number" && (roomBaseRef.current == null || data.savedAt >= roomBaseRef.current)) {
           roomBaseRef.current = data.savedAt;
         }
+        if (mergeMessages) return;
         const latest = prepareRoomSave({ ...roomStateRef.current, themes: [] });
         if (latest?.canonical === sent) lastSavedRoom.current = sent;
       })
@@ -650,7 +671,7 @@ export function CaseWorkspace({
       skipFirstRoomSave.current = false;
       return;
     }
-    sendRoom(true);
+    sendRoom(false);
   }, [messages, primaryFile, supplementaryFiles, generatedNotes, storedCaseTick, uploadConsentAt]);
 
   useEffect(() => {
@@ -1034,10 +1055,12 @@ export function CaseWorkspace({
 
       pendingQuestion.current = null;
       const aiId = `msg-live-${userMsg.id}`;
-      setMessages((prev) => {
-        const ready = { ...aiMsg, id: aiId };
-        return prev.some((item) => item.id === aiId) ? prev.map((item) => (item.id === aiId ? ready : item)) : [...prev, ready];
-      });
+      const ready = { ...aiMsg, id: aiId };
+      const base = roomStateRef.current.messages;
+      const next = base.some((item) => item.id === aiId) ? base.map((item) => (item.id === aiId ? ready : item)) : [...base, ready];
+      roomStateRef.current = { ...roomStateRef.current, messages: next };
+      setMessages(next);
+      void sendRoom(false);
       if (aiMsg.placedInOutput) {
         storeOutput(createdOutputTitle(userText), reply);
       }
@@ -1053,11 +1076,17 @@ export function CaseWorkspace({
         text: timedOut ? LATE_ANSWER : "Svaret kunne ikke hentes. Prøv igen.",
         sources: [],
       };
-      setMessages((prev) => {
-        const live = prev.find((item) => item.id === aiId);
-        if (timedOut && live && live.text.trim().length > 80) return prev;
-        return prev.some((item) => item.id === aiId) ? prev.map((item) => (item.id === aiId ? aiMsg : item)) : [...prev, aiMsg];
-      });
+      const base = roomStateRef.current.messages;
+      const live = base.find((item) => item.id === aiId);
+      const next =
+        timedOut && live && live.text.trim().length > 80
+          ? base
+          : base.some((item) => item.id === aiId)
+            ? base.map((item) => (item.id === aiId ? aiMsg : item))
+            : [...base, aiMsg];
+      roomStateRef.current = { ...roomStateRef.current, messages: next };
+      setMessages(next);
+      void sendRoom(false);
     } finally {
       if (run === answerRun.current) {
         answerAbort.current = null;
