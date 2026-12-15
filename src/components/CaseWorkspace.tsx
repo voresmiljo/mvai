@@ -827,13 +827,13 @@ export function CaseWorkspace({
     const includedForRead = [filesRef.current.primary, ...filesRef.current.secondary].filter(
       (file): file is NonNullable<typeof file> => Boolean(file && file.included && !file.personalData)
     );
-    const reading = Promise.all(
-      uploadFilesToRead(userText, chronologicalFiles(includedForRead)).map((file) => ensureDocumentRead(file.id))
-    );
+    const needed = uploadFilesToRead(userText, chronologicalFiles(includedForRead));
+    await Promise.all(needed.map((file) => rememberStoredText(file.id)));
+    void Promise.all(needed.filter((file) => !documentIsReady(file.id)).map((file) => ensureDocumentRead(file.id)));
 
     try {
       if (isStoredCaseId(activeCaseIdRef.current)) await sendRoom(false);
-      await ensureSavedCase(userText, reading);
+      await ensureSavedCase(userText);
       if (isStoredCaseId(activeCaseIdRef.current)) await sendRoom(false);
     } catch (err) {
       if (saveOnly || !stillGoing()) return;
@@ -853,7 +853,6 @@ export function CaseWorkspace({
 
     if (!stillGoing()) return;
     void touchStoredCase(activeCaseIdRef.current);
-    await reading;
 
     if (!stillGoing() || saveOnly) return;
 
@@ -922,7 +921,7 @@ export function CaseWorkspace({
             const file = filesRef.current.primary;
             if (!file || !keepFile(file)) return null;
             const payload = { id: file.id, name: file.name, ...filePayload(file) };
-            return payload.text || payload.pages.length ? payload : null;
+            return payload;
           })(),
           supplementaryFiles: filesRef.current.secondary
             .filter((file) => keepFile(file))
@@ -930,8 +929,7 @@ export function CaseWorkspace({
               id: file.id,
               name: file.name,
               ...filePayload(file),
-            }))
-            .filter((file) => file.text || file.pages.length),
+            })),
           uploads: uploadOrder,
           search: { folders: scope.folders, overview: scope.overview },
           history: overview ? [] : modelDialogue(messages),
@@ -1097,6 +1095,14 @@ export function CaseWorkspace({
     fileTextRef.current.set(id, stored.text);
     filePagesRef.current.set(id, stored.pages);
     setFileEpoch((epoch) => epoch + 1);
+  };
+
+  const rememberStoredText = async (id: string) => {
+    if (documentIsReady(id)) return;
+    const stored = await loadCaseText(id).catch(() => null);
+    if (!stored || documentIsReady(id)) return;
+    if (!stored.pages.length && !stored.text.trim()) return;
+    keepStoredText(id, stored);
   };
 
   const ensureDocumentRead = (id: string): Promise<void> => {
