@@ -176,10 +176,11 @@ export async function caseActSources(input: {
   question: string;
   caseId: string;
   files: CaseUploadFile[];
+  overview?: boolean;
 }): Promise<RetrievedSource[]> {
   const files = input.files.filter((file) => file.id && file.name).slice(0, CASE_FILE_CAP);
   if (!files.length) return [];
-  if (asksAboutUploads(input.question) || describesLatestUploads(input.question) !== null) {
+  if (input.overview || asksAboutUploads(input.question) || describesLatestUploads(input.question) !== null) {
     const groups = files.map((file) => overviewChunks(searchChunksFromPages(file.id, file.name, file.pages)));
     const depth = groups.reduce((max, group) => Math.max(max, group.length), 0);
     const picked: RetrievedSource[] = [];

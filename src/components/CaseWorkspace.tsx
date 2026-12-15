@@ -14,7 +14,7 @@ import { downloadNote } from "@/lib/noteDownload";
 import { asksToCreateOutput, createdOutputTitle, isOutputSaveOnly, outputDraft, resumeText } from "@/lib/outputSave";
 import { modelDialogue } from "@/lib/chatTurns";
 import { LATE_ANSWER } from "@/lib/functionDuration";
-import { describesLatestUploads, latestUploadCount, newestUploadNames } from "@/lib/uploadList";
+import { uploadResearch } from "@/lib/uploadList";
 import { asksAboutUploads, pagesForOverview, pagesForQuestion, textForOverview, textForQuestion } from "@/lib/uploadChunks";
 import { sourceFileTitle } from "@/lib/sourceSummary";
 import { buildQuestion } from "@/lib/promptSupport";
@@ -829,13 +829,13 @@ export function CaseWorkspace({
 
     if (!stillGoing() || saveOnly) return;
 
-    const latestCount = latestUploadCount(userText);
-    const overview = asksAboutUploads(userText) || describesLatestUploads(userText) !== null;
     const uploadOrder = [
       ...(filesRef.current.primary ? [filesRef.current.primary.name] : []),
       ...filesRef.current.secondary.map((file) => file.name),
     ];
-    const focusNames = latestCount ? new Set(newestUploadNames(uploadOrder, latestCount)) : null;
+    const research = uploadResearch(userText, uploadOrder);
+    const overview = research.overview;
+    const focusNames = research.names ? new Set(research.names) : null;
     const keepFile = (file: { name: string; included: boolean; personalData?: string }) =>
       file.included && !file.personalData && (!focusNames || focusNames.has(file.name));
     const filePayload = (file: { id: string; text?: string }) => {
@@ -845,8 +845,16 @@ export function CaseWorkspace({
         if (pages.length) return { text: "", pages: pagesForOverview(pages) };
         return { text: textForOverview(text), pages: [] };
       }
-      if (pages.length) return { text: "", pages: pagesForQuestion(pages, userText) };
-      return { text: textForQuestion(text, userText), pages: [] };
+      if (pages.length) {
+        const matched = pagesForQuestion(pages, userText);
+        if (matched.length) return { text: "", pages: matched };
+        if (focusNames) return { text: "", pages: pagesForOverview(pages) };
+        return { text: "", pages: [] };
+      }
+      const matchedText = textForQuestion(text, userText);
+      if (matchedText) return { text: matchedText, pages: [] };
+      if (focusNames) return { text: textForOverview(text), pages: [] };
+      return { text: "", pages: [] };
     };
 
     try {
@@ -861,20 +869,20 @@ export function CaseWorkspace({
           caseId: activeCaseIdRef.current,
           caseTitle: savedTitle.current,
           caseNumber: caseNumberRef.current,
-          primaryFile: filesRef.current.primary && keepFile(filesRef.current.primary)
-            ? {
-                id: filesRef.current.primary.id,
-                name: filesRef.current.primary.name,
-                ...filePayload(filesRef.current.primary),
-              }
-            : null,
+          primaryFile: (() => {
+            const file = filesRef.current.primary;
+            if (!file || !keepFile(file)) return null;
+            const payload = { id: file.id, name: file.name, ...filePayload(file) };
+            return payload.text || payload.pages.length ? payload : null;
+          })(),
           supplementaryFiles: filesRef.current.secondary
             .filter((file) => keepFile(file))
             .map((file) => ({
               id: file.id,
               name: file.name,
               ...filePayload(file),
-            })),
+            }))
+            .filter((file) => file.text || file.pages.length),
           uploads: [
             ...(filesRef.current.primary ? [filesRef.current.primary.name] : []),
             ...filesRef.current.secondary.map((file) => file.name),

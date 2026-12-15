@@ -7,8 +7,7 @@ import { guardCitations, markFileCitations } from "@/lib/citationGuard";
 import type { DocumentPage } from "@/lib/documentText";
 import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
 import { archiveAnswer, waitsForUser, withSearchCoverage } from "@/lib/sourceInquiry";
-import { asksAboutUploads } from "@/lib/uploadChunks";
-import { describesLatestUploads, latestUploadCount, newestUploadNames, uploadListAnswer } from "@/lib/uploadList";
+import { uploadListAnswer, uploadResearch } from "@/lib/uploadList";
 import { asksToCreateOutput, resumeText } from "@/lib/outputSave";
 import { THEME_FOLDERS } from "@/lib/themeFolders";
 import { searchSupabaseLegalSources } from "@/lib/vectorSearch";
@@ -255,12 +254,11 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     ];
     const uploadNames = uploadFiles.map((file) => file.name);
     const listedNames = namedUploads ?? uploadNames;
-    const latestCount = latestUploadCount(message);
-    const focusNames = latestCount ? newestUploadNames(listedNames, latestCount) : [];
-    const filesForAnswer = latestCount
-      ? uploadFiles.filter((file) => focusNames.includes(file.name))
+    const research = uploadResearch(message, listedNames);
+    const filesForAnswer = research.names
+      ? uploadFiles.filter((file) => research.names?.includes(file.name))
       : uploadFiles;
-    const coverageNames = latestCount ? focusNames : uploadNames;
+    const coverageNames = research.names ?? uploadNames;
     const listed = uploadListAnswer(message, listedNames);
     if (listed) {
       return NextResponse.json({
@@ -271,8 +269,9 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       });
     }
     const uploadLabels = filesForAnswer.map((file, index) => (index === 0 && primaryFile && file.name === primaryFile.name ? `${file.name} (primær)` : file.name));
+    const scopedNote = research.names ? "Spørgsmålet gælder kun disse kilder. Andre afkrydsede kilder er ikke søgt.\n" : "";
     const fileContext = uploadLabels.length
-      ? `Afkrydsede kilder i kildeupload: ${uploadLabels.join(", ")}.\nUddragene står i kildelisten som KILDEUPLOAD med dokumentnavn og sidetal. Brug uddraget fra den fil, spørgsmålet gælder. En anden afkrydset fil må ikke træde i stedet. Henvis med kildens nummer. Nævn et sidetal kun når afsnittet har et. Sig aldrig, at du ikke kan læse en afkrydset kilde i kildeupload. Hvis brugeren spørger, om du kan læse kilden, så svar ud fra uddragene: Ja, jeg kan se kilden [dokumentnavn] i kildeupload. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre uddraget selv er det lovdefinerede dokument. Sagens titel er kun en overskrift.`
+      ? `${scopedNote}Afkrydsede kilder i kildeupload: ${uploadLabels.join(", ")}.\nUddragene står i kildelisten som KILDEUPLOAD med dokumentnavn og sidetal. Brug uddraget fra den fil, spørgsmålet gælder. En anden afkrydset fil må ikke træde i stedet. Henvis med kildens nummer. Nævn et sidetal kun når afsnittet har et. Sig aldrig, at du ikke kan læse en afkrydset kilde i kildeupload. Hvis brugeren spørger, om du kan læse kilden, så svar ud fra uddragene: Ja, jeg kan se kilden [dokumentnavn] i kildeupload. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre uddraget selv er det lovdefinerede dokument. Sagens titel er kun en overskrift.`
       : "Der er ikke afkrydset en kilde i kildeupload. Nævn ikke et manglende dokument, medmindre brugeren spørger til kilderne i kildeupload.";
     const priorTurns = modelDialogue(history);
     const dialogue = priorTurns
@@ -282,8 +281,8 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     // Hent retskilder via semantisk vektorsøgning i Supabase.
     // En besked, der beder om at vente, er ikke et spørgsmål og søger ikke.
     const waiting = waitsForUser(message);
-    const aboutSources = asksAboutUploads(message) || describesLatestUploads(message) !== null;
-    const onlyLatestUploads = latestCount !== null;
+    const aboutSources = research.overview;
+    const onlyLatestUploads = research.skipLegal;
     const modelSignal = () => AbortSignal.any([req.signal, AbortSignal.timeout(MODEL_WAIT_MS)]);
     const foundSources = waiting || aboutSources || onlyLatestUploads
       ? { sources: [], omitted: [] }
@@ -301,6 +300,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
             question: message,
             caseId: typeof caseId === "string" ? caseId : "",
             files: filesForAnswer,
+            overview: research.overview,
           })
         ).slice(0, 12);
     if (req.signal.aborted) return new Response(null, { status: 499 });
