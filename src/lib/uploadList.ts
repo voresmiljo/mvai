@@ -1,3 +1,5 @@
+import { asksAboutUploads, nameOverlap } from "@/lib/uploadChunks";
+
 const WORD_COUNT: Record<string, number> = {
   en: 1,
   et: 1,
@@ -62,6 +64,8 @@ const RECENT_FILLER = new Set([
   "hvilke",
   "hvilken",
   "mine",
+  "hvad",
+  "siger",
   "beskriv",
   "beskrive",
   "omhandler",
@@ -89,24 +93,77 @@ function isRecentFiller(word: string): boolean {
   return RECENT_FILLER.has(word) || /^upl[oa]+d/.test(word) || word in WORD_COUNT;
 }
 
-const COUNT_NEAR_UPLOAD =
-  /\b(\d{1,2}|én|en|et|to|tre|fire|fem|seks|syv|otte|ni|ti)\b.{0,48}(?:upl[oa]+d\w*|lagt op)|(?:upl[oa]+d\w*|lagt op).{0,48}\b(\d{1,2}|én|en|et|to|tre|fire|fem|seks|syv|otte|ni|ti)\b/i;
+const COUNT_WORD_RE = "\\d{1,2}|én|en|et|to|tre|fire|fem|seks|syv|otte|ni|ti";
+const COUNT_NEAR_UPLOAD = new RegExp(
+  `\\b(${COUNT_WORD_RE})\\b.{0,48}(?:upl[oa]+d\\w*|lagt op)|(?:upl[oa]+d\\w*|lagt op).{0,48}\\b(${COUNT_WORD_RE})\\b`,
+  "i"
+);
+const LATEST_COUNT = new RegExp(
+  `\\b(?:seneste|nyeste|sidste)\\s+(${COUNT_WORD_RE})\\b|\\b(${COUNT_WORD_RE})\\s+(?:seneste|nyeste|sidste)\\b`,
+  "i"
+);
+
+function parseCount(raw: string): number | null {
+  const key = raw.toLowerCase() === "én" ? "en" : raw.toLowerCase();
+  const value = WORD_COUNT[key] ?? Number(key);
+  if (!Number.isInteger(value) || value < 1 || value > 24) return null;
+  return value;
+}
+
+function foldLabel(value: string): string {
+  return value.toLowerCase().replace(/æ/g, "ae").replace(/ø/g, "oe").replace(/å/g, "aa");
+}
 
 export function latestUploadCount(message: string): number | null {
   const text = message.replace(/\s+/g, " ").trim();
-  if (!text || text.length > 220) return null;
+  if (!text || text.length > 240) return null;
   if (asksForUploadedFiles(text)) return null;
-  if (!/(?:upl[oa]+d\w*|lagt op)/i.test(text)) return null;
-  const match = text.match(COUNT_NEAR_UPLOAD);
-  if (match) {
-    const raw = (match[1] || match[2] || "").toLowerCase();
-    const key = raw === "én" ? "en" : raw;
-    const value = WORD_COUNT[key] ?? Number(key);
-    if (!Number.isInteger(value) || value < 1 || value > 24) return null;
-    return value;
+  if (/(?:upl[oa]+d\w*|lagt op)/i.test(text)) {
+    const match = text.match(COUNT_NEAR_UPLOAD);
+    if (match) return parseCount(match[1] || match[2] || "");
+    if (/\b(?:den|det)\b/i.test(text)) return 1;
   }
-  if (/\b(?:den|det)\b/i.test(text)) return 1;
-  return null;
+  if (!/(?:kilde|filer?|dokument|bilag)/i.test(text)) return null;
+  const recent = text.match(LATEST_COUNT);
+  if (!recent) return null;
+  return parseCount(recent[1] || recent[2] || "");
+}
+
+export function filesNamedInQuestion(message: string, names: string[]): string[] {
+  const asked = foldLabel(message);
+  return names.filter((name) => {
+    const stem = foldLabel(name);
+    const bilag = stem.match(/bilag\s*(\d+)/);
+    if (bilag && new RegExp(`\\bbilag\\s*${bilag[1]}(?!\\d)`).test(asked)) return true;
+    return nameOverlap(message, name) >= 2;
+  });
+}
+
+export type UploadResearch = {
+  names: string[] | null;
+  overview: boolean;
+  skipLegal: boolean;
+};
+
+// To generelle undtagelser. Ellers søges alle tilvalgte kilder og mapper.
+// 1. Spørgsmålet udpeger et udsnit: det nævner filerne, eller det tæller de seneste uploadede kilder.
+// 2. Spørgsmålet kun handler om, hvad kilderne er. Så læses de som overblik, og mapperne søges ikke.
+export function uploadResearch(message: string, names: string[]): UploadResearch {
+  const clean = names.map((name) => name.trim()).filter(Boolean);
+  const latest = latestUploadCount(message);
+  const pinned = latest ? newestUploadNames(clean, latest) : [];
+  const named = pinned.length ? [] : filesNamedInQuestion(message, clean);
+  const chosen = pinned.length ? pinned : named;
+  const nameWords = new Set(chosen.flatMap((name) => foldedWords(name)));
+  const extraTopic = foldedWords(message).some(
+    (word) => !isRecentFiller(word) && !nameWords.has(word) && word !== "bilag" && !/^\d+$/.test(word)
+  );
+  const aboutTheSources = asksAboutUploads(message) || describesLatestUploads(message) !== null || (chosen.length > 0 && !extraTopic);
+  return {
+    names: chosen.length ? chosen : null,
+    overview: aboutTheSources,
+    skipLegal: aboutTheSources || chosen.length > 0,
+  };
 }
 
 export function describesLatestUploads(message: string): number | null {

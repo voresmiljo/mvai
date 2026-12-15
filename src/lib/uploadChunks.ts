@@ -79,6 +79,21 @@ export function textForOverview(text: string): string {
   return `${clean.slice(0, 3500)}\n\n${clean.slice(-3500)}`;
 }
 
+export function pagesForQuestion(pages: DocumentPage[], question: string): DocumentPage[] {
+  if (!pages.length) return [];
+  const picked = selectUploadChunks(question, searchChunksFromPages("xxx", "xxx", pages), 4, true);
+  if (!picked.length) return pagesForOverview(pages);
+  return picked.map((chunk) => ({ page: chunk.page, text: chunk.content }));
+}
+
+export function textForQuestion(text: string, question: string): string {
+  const clean = text.trim();
+  if (!clean) return "";
+  const picked = selectUploadChunks(question, searchChunksFromPages("xxx", "xxx", [{ page: null, text: clean }]), 4, true);
+  if (!picked.length) return textForOverview(clean);
+  return picked.map((chunk) => chunk.content).join("\n\n");
+}
+
 export function asksAboutUploads(message: string): boolean {
   const text = message.replace(/\s+/g, " ").trim();
   if (!text || text.length > 400) return false;

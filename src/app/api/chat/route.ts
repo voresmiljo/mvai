@@ -2,12 +2,12 @@ import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { caseActSources, type CaseUploadFile } from "@/lib/caseUploadIndex";
+import { modelDialogue } from "@/lib/chatTurns";
 import { guardCitations, markFileCitations } from "@/lib/citationGuard";
 import type { DocumentPage } from "@/lib/documentText";
 import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
 import { archiveAnswer, waitsForUser, withSearchCoverage } from "@/lib/sourceInquiry";
-import { asksAboutUploads } from "@/lib/uploadChunks";
-import { describesLatestUploads, latestUploadCount, newestUploadNames, uploadListAnswer } from "@/lib/uploadList";
+import { uploadListAnswer } from "@/lib/uploadList";
 import { asksToCreateOutput, resumeText } from "@/lib/outputSave";
 import { THEME_FOLDERS } from "@/lib/themeFolders";
 import { searchSupabaseLegalSources } from "@/lib/vectorSearch";
@@ -109,6 +109,7 @@ interface RequestBody {
   history?: Array<{ sender: "user" | "ai"; text: string }>;
   output?: Array<{ id?: string; title?: string; content?: string; date?: string }>;
   uploads?: unknown;
+  search?: { folders?: boolean; overview?: boolean };
 }
 
 function uploadPages(value: unknown): DocumentPage[] {
@@ -147,7 +148,20 @@ function uploadedDocument(value: unknown): { id: string; name: string; text: str
 
 const WAIT_REPLY = "Modtaget. Jeg venter, til du stiller spørgsmålet.";
 
-function presentReply(message: string, text: string, themes: string[], uploads: string[]): string {
+function decidedSearch(value: unknown): { folders: boolean; overview: boolean } {
+  if (!value || typeof value !== "object") return { folders: true, overview: false };
+  const row = value as { folders?: unknown; overview?: unknown };
+  const folders = row.folders === false ? false : true;
+  return { folders, overview: row.overview === true && !folders };
+}
+
+function presentReply(
+  message: string,
+  text: string,
+  themes: string[],
+  uploads: string[],
+  searched: { folders: boolean; overview: boolean }
+): string {
   const shaped = shapeReply(text);
   if (waitsForUser(message)) {
     const first = shaped.split(/\n\s*\n/)[0]?.trim() || "";
@@ -157,7 +171,7 @@ function presentReply(message: string, text: string, themes: string[], uploads: 
     return WAIT_REPLY;
   }
   if (asksToCreateOutput(message)) return resumeText(shaped);
-  return withSearchCoverage(shaped, themes, uploads, message);
+  return withSearchCoverage(shaped, themes, uploads, message, searched);
 }
 
 export async function POST(req: Request) {
@@ -175,6 +189,7 @@ export async function POST(req: Request) {
       history = [],
       output = [],
       uploads: uploadsRaw,
+      search: searchRaw,
     } = body;
 
     if (!message || typeof message !== "string") {
@@ -254,12 +269,9 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     ];
     const uploadNames = uploadFiles.map((file) => file.name);
     const listedNames = namedUploads ?? uploadNames;
-    const latestCount = latestUploadCount(message);
-    const focusNames = latestCount ? newestUploadNames(listedNames, latestCount) : [];
-    const filesForAnswer = latestCount
-      ? uploadFiles.filter((file) => focusNames.includes(file.name))
-      : uploadFiles;
-    const coverageNames = latestCount ? focusNames : uploadNames;
+    const searched = decidedSearch(searchRaw);
+    const filesForAnswer = uploadFiles;
+    const coverageNames = uploadNames;
     const listed = uploadListAnswer(message, listedNames);
     if (listed) {
       return NextResponse.json({
@@ -270,21 +282,22 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       });
     }
     const uploadLabels = filesForAnswer.map((file, index) => (index === 0 && primaryFile && file.name === primaryFile.name ? `${file.name} (primær)` : file.name));
+    const scopedNote = searched.folders
+      ? "Alle tilvalgte kilder og mapper er søgt. Brug uddragene fra dem.\n"
+      : "Spørgsmålet handler om de medsendte kilder. Andre kilder og mapperne er ikke søgt.\n";
     const fileContext = uploadLabels.length
-      ? `Afkrydsede kilder i kildeupload: ${uploadLabels.join(", ")}.\nUddragene står i kildelisten som KILDEUPLOAD med dokumentnavn og sidetal. Brug uddraget fra den fil, spørgsmålet gælder. En anden afkrydset fil må ikke træde i stedet. Henvis med kildens nummer. Nævn et sidetal kun når afsnittet har et. Sig aldrig, at du ikke kan læse en afkrydset kilde i kildeupload. Hvis brugeren spørger, om du kan læse kilden, så svar ud fra uddragene: Ja, jeg kan se kilden [dokumentnavn] i kildeupload. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre uddraget selv er det lovdefinerede dokument. Sagens titel er kun en overskrift.`
+      ? `${scopedNote}Afkrydsede kilder i kildeupload: ${uploadLabels.join(", ")}.\nUddragene står i kildelisten som KILDEUPLOAD med dokumentnavn og sidetal. Henvis med kildens nummer. Nævn et sidetal kun når afsnittet har et. Sig aldrig, at du ikke kan læse en afkrydset kilde i kildeupload. Hvis brugeren spørger, om du kan læse kilden, så svar ud fra uddragene: Ja, jeg kan se kilden [dokumentnavn] i kildeupload. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre uddraget selv er det lovdefinerede dokument. Sagens titel er kun en overskrift.`
       : "Der er ikke afkrydset en kilde i kildeupload. Nævn ikke et manglende dokument, medmindre brugeren spørger til kilderne i kildeupload.";
-    const dialogue = history
-      .slice(-20)
-      .filter((item) => item && (item.sender === "user" || item.sender === "ai") && typeof item.text === "string" && item.text.trim())
-      .map((item) => `${item.sender === "user" ? "Bruger" : "MVAI"}: ${item.text.trim().slice(0, 2000)}`)
-      .join("\n")
-      .slice(0, 12000);
+    const priorTurns = modelDialogue(history);
+    const dialogue = priorTurns
+      .map((item) => `${item.sender === "user" ? "Bruger" : "MVAI"}: ${item.text}`)
+      .join("\n");
 
     // Hent retskilder via semantisk vektorsøgning i Supabase.
     // En besked, der beder om at vente, er ikke et spørgsmål og søger ikke.
     const waiting = waitsForUser(message);
-    const aboutSources = asksAboutUploads(message) || describesLatestUploads(message) !== null;
-    const onlyLatestUploads = latestCount !== null;
+    const aboutSources = searched.overview;
+    const onlyLatestUploads = !searched.folders;
     const modelSignal = () => AbortSignal.any([req.signal, AbortSignal.timeout(MODEL_WAIT_MS)]);
     const foundSources = waiting || aboutSources || onlyLatestUploads
       ? { sources: [], omitted: [] }
@@ -302,6 +315,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
             question: message,
             caseId: typeof caseId === "string" ? caseId : "",
             files: filesForAnswer,
+            overview: searched.overview,
           })
         ).slice(0, 12);
     if (req.signal.aborted) return new Response(null, { status: 499 });
@@ -334,7 +348,8 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
         : item.sourceType === "sagsakt"
           ? "KILDEUPLOAD"
           : "RETSKILDE";
-      return `[${sourceNumber(item)}] ${item.title}\nAfsnit: ${item.lawSection || "Ikke angivet"}\n${kind}\nHenvisning: ${item.citation}\nDato: ${item.date || "Ikke angivet"}\nUddrag:\n"${item.textSnippet}"`;
+      const excerpt = item.textSnippet.trim().slice(0, 1800);
+      return `[${sourceNumber(item)}] ${item.title}\nAfsnit: ${item.lawSection || "Ikke angivet"}\n${kind}\nHenvisning: ${item.citation}\nDato: ${item.date || "Ikke angivet"}\nUddrag:\n"${excerpt}"`;
     };
 
     const sourcesContext = waiting
@@ -471,9 +486,9 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
       try {
         const anthropic = new Anthropic({ apiKey: anthropicApiKey.trim(), timeout: MODEL_WAIT_MS });
 
-        const conversationHistory = history.slice(-20).map((h) => ({
-          role: (h.sender === "user" ? "user" : "assistant") as "user" | "assistant",
-          content: h.text,
+        const conversationHistory = priorTurns.map((turn) => ({
+          role: (turn.sender === "user" ? "user" : "assistant") as "user" | "assistant",
+          content: turn.text,
         }));
 
         const retiredModels = new Set([
@@ -494,7 +509,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
             max_tokens: aboutSources ? 900 : 2500,
             temperature: 0.2,
             system: modelPrompt,
-            output_config: { effort: aboutSources ? "low" : "medium" },
+            output_config: { effort: "low" },
             messages: aboutSources
               ? [{ role: "user", content: message }]
               : [...conversationHistory, { role: "user", content: message }],
@@ -516,7 +531,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
         const cited = renumberCitations(aboutSources ? markFileCitations(guarded, sources) : guarded, sources);
 
         return NextResponse.json({
-          text: presentReply(message, cited.text, themes, coverageNames),
+          text: presentReply(message, cited.text, themes, coverageNames, searched),
           sources: cited.sources,
           omittedSources,
           modelUsed: usedModel,
@@ -546,9 +561,9 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
           { role: "system", content: modelPrompt },
           ...(aboutSources
             ? []
-            : history.slice(-20).map((h) => ({
-                role: h.sender === "user" ? ("user" as const) : ("assistant" as const),
-                content: h.text,
+            : priorTurns.map((turn) => ({
+                role: turn.sender === "user" ? ("user" as const) : ("assistant" as const),
+                content: turn.text,
               }))),
           { role: "user", content: message },
         ];
@@ -570,7 +585,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
         const cited = renumberCitations(aboutSources ? markFileCitations(guarded, sources) : guarded, sources);
 
         return NextResponse.json({
-          text: presentReply(message, cited.text, themes, coverageNames),
+          text: presentReply(message, cited.text, themes, coverageNames, searched),
           sources: cited.sources,
           omittedSources,
           modelUsed: "GPT-4o",
@@ -610,7 +625,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
 
     return NextResponse.json({
       ...dynamicResponse,
-      text: presentReply(message, cited.text, themes, coverageNames),
+      text: presentReply(message, cited.text, themes, coverageNames, searched),
       sources: cited.sources,
       omittedSources,
       modelUsed: "",

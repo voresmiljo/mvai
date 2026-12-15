@@ -1,6 +1,6 @@
 import { THEME_FOLDERS } from "@/lib/themeFolders";
 import { asksAboutUploads } from "@/lib/uploadChunks";
-import { describesLatestUploads, latestUploadCount, newestUploadNames } from "@/lib/uploadList";
+import { uploadResearch } from "@/lib/uploadList";
 import { supabase } from "@/lib/supabase";
 
 const STOP = new Set([
@@ -173,16 +173,31 @@ export function waitsForUser(message: string): boolean {
   return !asksSomething(own);
 }
 
-export function withSearchCoverage(text: string, themes: string[], uploads: string[] = [], message = ""): string {
+export function withSearchCoverage(
+  text: string,
+  themes: string[],
+  uploads: string[] = [],
+  message = "",
+  decided?: { folders: boolean; overview: boolean }
+): string {
   const folded = foldRiskIntoBody(text).replace(/\n*_?Søgning foretaget i:[^\n]*_?\s*$/i, "").trim();
-  if (waitsForUser(message) || asksAboutUploads(message) || describesLatestUploads(message) !== null) return folded;
-  const latest = latestUploadCount(message);
-  if (latest) {
-    const only = newestUploadNames(uploads, latest);
-    if (!only.length) return folded;
+  if (waitsForUser(message)) return folded;
+  if (decided?.overview) return folded;
+  if (decided && !decided.folders) {
     const note = omittedFolderNote(message, themes, folded);
     const body = note ? `${folded}\n\n${note}` : folded;
-    return `${body}\n\nSøgning foretaget i: ${only.join(" + ")}`;
+    const files = uploads.map((name) => name.trim()).filter(Boolean);
+    if (!files.length) return body;
+    return `${body}\n\nSøgning foretaget i: ${files.join(" + ")}`;
+  }
+  if (!decided) {
+    const research = uploadResearch(message, uploads);
+    if (research.overview || asksAboutUploads(message)) return folded;
+    if (research.names?.length) {
+      const note = omittedFolderNote(message, themes, folded);
+      const body = note ? `${folded}\n\n${note}` : folded;
+      return `${body}\n\nSøgning foretaget i: ${research.names.join(" + ")}`;
+    }
   }
   if (
     /^(?:Dette emne ligger efter alt at dømme uden for|Modtaget – jeg har registreret|Der fremgår ikke umiddelbart oplysninger)/.test(

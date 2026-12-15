@@ -12,8 +12,11 @@ import { personalDataFound, personalDataLabel, scanPersonalData } from "@/lib/pe
 import { isPlaceholderTitle } from "@/lib/caseTitles";
 import { downloadNote } from "@/lib/noteDownload";
 import { asksToCreateOutput, createdOutputTitle, isOutputSaveOnly, outputDraft, resumeText } from "@/lib/outputSave";
-import { describesLatestUploads, latestUploadCount, newestUploadNames } from "@/lib/uploadList";
-import { asksAboutUploads, pagesForOverview, textForOverview } from "@/lib/uploadChunks";
+import { modelDialogue } from "@/lib/chatTurns";
+import { LATE_ANSWER } from "@/lib/functionDuration";
+import { uploadListAnswer } from "@/lib/uploadList";
+import type { SearchScope } from "@/lib/searchScope";
+import { pagesForOverview, pagesForQuestion, textForOverview, textForQuestion } from "@/lib/uploadChunks";
 import { sourceFileTitle } from "@/lib/sourceSummary";
 import { buildQuestion } from "@/lib/promptSupport";
 import { INITIAL_CASES } from "@/lib/casesData";
@@ -827,28 +830,58 @@ export function CaseWorkspace({
 
     if (!stillGoing() || saveOnly) return;
 
-    const latestCount = latestUploadCount(userText);
-    const overview = asksAboutUploads(userText) || describesLatestUploads(userText) !== null;
     const uploadOrder = [
       ...(filesRef.current.primary ? [filesRef.current.primary.name] : []),
       ...filesRef.current.secondary.map((file) => file.name),
     ];
-    const focusNames = latestCount ? new Set(newestUploadNames(uploadOrder, latestCount)) : null;
+    const wide: SearchScope = { names: null, folders: true, overview: false };
+    let scope = wide;
+    if (!uploadListAnswer(userText, uploadOrder)) {
+      try {
+        const scopeRes = await fetch("/api/search-scope", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
+          body: JSON.stringify({ message: userText, names: uploadOrder, themes: selectedThemes }),
+        });
+        if (scopeRes.ok) {
+          const data = (await scopeRes.json()) as Partial<SearchScope>;
+          const names = Array.isArray(data.names)
+            ? data.names.filter((name): name is string => typeof name === "string" && uploadOrder.includes(name))
+            : null;
+          const folders = data.folders !== false;
+          scope = {
+            names: names && names.length && names.length < uploadOrder.length ? names : null,
+            folders,
+            overview: data.overview === true && !folders,
+          };
+        }
+      } catch {
+        if (!stillGoing()) return;
+        scope = wide;
+      }
+    }
+    if (!stillGoing() || saveOnly) return;
+    const overview = scope.overview;
+    const focusNames = scope.names ? new Set(scope.names) : null;
     const keepFile = (file: { name: string; included: boolean; personalData?: string }) =>
       file.included && !file.personalData && (!focusNames || focusNames.has(file.name));
     const filePayload = (file: { id: string; text?: string }) => {
       const pages = filePagesRef.current.get(file.id) || [];
       const text = fileTextRef.current.get(file.id) || file.text || "";
-      if (!overview) return { text, pages };
-      if (pages.length) return { text: "", pages: pagesForOverview(pages) };
-      return { text: textForOverview(text), pages: [] };
+      if (overview) {
+        if (pages.length) return { text: "", pages: pagesForOverview(pages) };
+        return { text: textForOverview(text), pages: [] };
+      }
+      if (pages.length) return { text: "", pages: pagesForQuestion(pages, userText) };
+      return { text: textForQuestion(text, userText), pages: [] };
     };
 
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(70_000)]),
         body: JSON.stringify({
           message: userText,
           scope,
@@ -856,25 +889,26 @@ export function CaseWorkspace({
           caseId: activeCaseIdRef.current,
           caseTitle: savedTitle.current,
           caseNumber: caseNumberRef.current,
-          primaryFile: filesRef.current.primary && keepFile(filesRef.current.primary)
-            ? {
-                id: filesRef.current.primary.id,
-                name: filesRef.current.primary.name,
-                ...filePayload(filesRef.current.primary),
-              }
-            : null,
+          primaryFile: (() => {
+            const file = filesRef.current.primary;
+            if (!file || !keepFile(file)) return null;
+            const payload = { id: file.id, name: file.name, ...filePayload(file) };
+            return payload.text || payload.pages.length ? payload : null;
+          })(),
           supplementaryFiles: filesRef.current.secondary
             .filter((file) => keepFile(file))
             .map((file) => ({
               id: file.id,
               name: file.name,
               ...filePayload(file),
-            })),
+            }))
+            .filter((file) => file.text || file.pages.length),
           uploads: [
             ...(filesRef.current.primary ? [filesRef.current.primary.name] : []),
             ...filesRef.current.secondary.map((file) => file.name),
           ],
-          history: overview ? [] : messages.slice(-20).map((m) => ({ sender: m.sender, text: m.text })),
+          search: { folders: scope.folders, overview: scope.overview },
+          history: overview ? [] : modelDialogue(messages),
           output: overview
             ? []
             : generatedNotes
@@ -927,15 +961,14 @@ export function CaseWorkspace({
         storeOutput(createdOutputTitle(userText), reply);
       }
     } catch (err) {
-      if (!stillGoing() || (err instanceof Error && err.name === "AbortError")) return;
+      if (!stillGoing()) return;
       pendingQuestion.current = null;
+      const timedOut = err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError");
       const aiMsg: ChatMessage = {
         id: `msg-${Date.now() + 1}`,
         sender: "ai",
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        text: `Der er på nuværende tidspunkt ikke lagt kilder i kildeupload eller indekseret retskilder i databasen for ${
-          scope === "plan" ? "Plan / program (afsnit II, §§ 8–14)" : "Konkret projekt (afsnit III, §§ 15–25)"
-        }.\n\nNår du lægger en kilde i kildeupload eller tilføjer afgørelser til temamapperne, analyseres spørgsmålet med kildehenvisninger.`,
+        text: timedOut ? LATE_ANSWER : "Svaret kunne ikke hentes. Prøv igen.",
         sources: [],
       };
       setMessages((prev) => [...prev, aiMsg]);
