@@ -2,7 +2,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { kildeNumbers } from "@/lib/kildeCitation";
+import { chunkPlace, kildeNumbers } from "@/lib/kildeCitation";
 import { sourceMeta } from "@/lib/sourceLevel";
 
 export interface CitationSource {
@@ -141,9 +141,7 @@ function CitationMark<T extends CitationSource>({
             <div className="mb-3 max-h-64 min-h-0 flex-1 space-y-3 overflow-y-auto">
               {chunks.map((chunk) => (
                 <div key={chunk.id}>
-                  <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                    Chunk{chunk.lawSection ? `, ${chunk.lawSection}` : ""}
-                  </p>
+                  <p className="mb-1 text-xs font-semibold text-slate-900">Sted i kilden: {chunkPlace(chunk)}</p>
                   <div className="whitespace-pre-wrap rounded-lg border-l-4 border-emerald-600 bg-slate-50 p-3 text-xs italic leading-relaxed text-slate-700">
                     “{chunk.textSnippet}”
                   </div>
