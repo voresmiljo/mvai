@@ -375,9 +375,9 @@ export function markFileCitations(text: string, sources: GuardableSource[]): str
     }
     flush();
     current = heading.chunks;
-    out.push(heading.title);
+    out.push(`### ${heading.title}`);
     buffer = heading.rest ? [heading.rest] : [];
   }
   flush();
-  return out.filter((part) => part.trim()).join("\n");
+  return out.filter((part) => part.trim()).join("\n\n");
 }
