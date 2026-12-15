@@ -626,8 +626,20 @@ export function CaseWorkspace({
     let mergeMessages = false;
     // Browseren sender højst 64 KB med keepalive. Den fulde samtale gemmes derfor som et almindeligt kald.
     if (keepalive && new TextEncoder().encode(prepared.stamped).length > 48_000) {
+      const fileMark = (file: CaseRoom["primaryFile"]) =>
+        file
+          ? {
+              id: file.id,
+              name: file.name,
+              included: file.included,
+              personalData: file.personalData,
+              personalDataAccepted: file.personalDataAccepted,
+            }
+          : null;
       room = {
         ...room,
+        primaryFile: fileMark(room.primaryFile),
+        supplementaryFiles: room.supplementaryFiles.map((file) => fileMark(file)!),
         messages: room.messages.slice(-4).map((item) => ({
           id: item.id,
           sender: item.sender,
