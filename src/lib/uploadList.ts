@@ -184,12 +184,16 @@ export function uploadStamp(id: string): number {
 }
 
 // Ældste først. Tidspunktet ligger i id. Den primære kilde står ikke først af den grund.
-export function chronologicalNames(files: { id: string; name: string }[]): string[] {
+export function chronologicalFiles<T extends { id: string; name: string }>(files: T[]): T[] {
   return files
-    .map((file, index) => ({ name: file.name.trim(), index, stamp: uploadStamp(file.id) }))
-    .filter((file) => file.name)
+    .map((file, index) => ({ file, index, stamp: uploadStamp(file.id) }))
+    .filter((item) => item.file.name.trim())
     .sort((left, right) => left.stamp - right.stamp || left.index - right.index)
-    .map((file) => file.name);
+    .map((item) => item.file);
+}
+
+export function chronologicalNames(files: { id: string; name: string }[]): string[] {
+  return chronologicalFiles(files).map((file) => file.name.trim());
 }
 
 export type LocalUploadScope = {
@@ -228,6 +232,17 @@ export function asksForUploadedFiles(message: string): boolean {
   return /(?:hvilke|hvilken)\s+(?:(?:\d{1,2}|en|et|to|tre|fire|fem|seks|syv|otte|ni|ti|seneste)\s+)?(?:dokument|fil|kilde)/i.test(
     text
   );
+}
+
+// Kun de kilder, spørgsmålet skal læse. En opremsning læser ingen fil.
+// «De to seneste» læser de to nyeste. Et spørgsmål uden det udsnit læser alle tilvalgte.
+export function uploadFilesToRead<T extends { name: string }>(message: string, files: T[]): T[] {
+  const names = files.map((file) => file.name.trim()).filter(Boolean);
+  if (uploadListAnswer(message, names)) return [];
+  const known = localUploadScope(message, names);
+  if (!known?.names?.length) return files;
+  const wanted = new Set(known.names);
+  return files.filter((file) => wanted.has(file.name));
 }
 
 export function uploadListAnswer(message: string, names: string[]): string | null {
