@@ -1,3 +1,5 @@
+import { stripBorrowedNumbers } from "@/lib/kildeCitation";
+
 type GuardableSource = {
   title?: string;
   citation?: string;
@@ -206,8 +208,6 @@ function titleStem(title: string): string {
   return title.trim().toLowerCase().replace(/\.(pdf|docx|doc|odt|txt|rtf)$/i, "");
 }
 
-const TRAILING_SOURCE_NUMBER = /(?<!§\s*)(?<!nr\.\s*)(?<!stk\.\s*)(?<!s\.\s*)(?<!side\s)(?<=\s)(\d{1,2})\.?(?=\s*$)/i;
-
 export function markFileCitations(text: string, sources: GuardableSource[]): string {
   const titles: { keys: string[]; number: number }[] = [];
   const seen = new Set<string>();
@@ -235,16 +235,16 @@ export function markFileCitations(text: string, sources: GuardableSource[]): str
       const heading = titles.find((item) => item.keys.includes(plain));
       if (heading) {
         current = heading.number;
-        return line;
+        return stripBorrowedNumbers(line);
       }
-      if (!line.trim() || /\[\d{1,2}\]/.test(line)) return line;
+      if (!line.trim()) return line;
       const named = mentioned(line);
       const owner = named?.number ?? current;
       if (owner == null) return line;
-      const linked = line.replace(TRAILING_SOURCE_NUMBER, (full) => `[${owner}]${full.endsWith(".") ? "." : ""}`);
-      if (linked !== line) return linked;
-      const stamped = line.replace(/([.!?])(?=\s+[A-ZÆØÅ]|\s*$)/g, ` [${owner}]$1`);
-      return stamped === line ? `${line} [${owner}]` : stamped;
+      if (named) current = named.number;
+      const cleaned = stripBorrowedNumbers(line).replace(/\s+$/g, "");
+      if (!cleaned.trim()) return cleaned;
+      return `${cleaned} [${owner}]`;
     })
     .join("\n");
 }
