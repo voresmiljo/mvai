@@ -14,7 +14,7 @@ import { downloadNote } from "@/lib/noteDownload";
 import { asksToCreateOutput, createdOutputTitle, isOutputSaveOnly, outputDraft, resumeText } from "@/lib/outputSave";
 import { modelDialogue } from "@/lib/chatTurns";
 import { LATE_ANSWER } from "@/lib/functionDuration";
-import { chronologicalNames, localUploadScope, uploadListAnswer } from "@/lib/uploadList";
+import { chronologicalFiles, chronologicalNames, localUploadScope, uploadFilesToRead, uploadListAnswer } from "@/lib/uploadList";
 import type { SearchScope } from "@/lib/searchScope";
 import { pagesForOverview, pagesForQuestion, textForOverview, textForQuestion } from "@/lib/uploadChunks";
 import { chunkPlace } from "@/lib/kildeCitation";
@@ -320,7 +320,11 @@ function uploadPagesFrom(value: unknown): UploadPage[] {
 async function readDocument(file: File): Promise<{ text: string; pages: UploadPage[] }> {
   const body = new FormData();
   body.append("file", file);
-  const res = await fetch("/api/read-document", { method: "POST", body });
+  const res = await fetch("/api/read-document", {
+    method: "POST",
+    body,
+    signal: AbortSignal.timeout(65_000),
+  });
   const data = await res.json().catch(() => ({}));
   const text = typeof data.text === "string" ? data.text : "";
   const pages = uploadPagesFrom(data.pages);
@@ -683,9 +687,9 @@ export function CaseWorkspace({
     });
   };
 
-  const ensureSavedCase = async (question: string) => {
+  const ensureSavedCase = async (question: string, reading?: Promise<unknown>) => {
     const currentId = activeCaseIdRef.current;
-    await Promise.all([...pendingReads.current.values()]);
+    if (reading && isPlaceholderTitle(savedTitle.current)) await reading;
     const proposed = isPlaceholderTitle(savedTitle.current) ? await proposeCaseTitle(question) : null;
     const title = proposed && !isPlaceholderTitle(proposed) ? proposed : null;
 
@@ -805,9 +809,16 @@ export function CaseWorkspace({
       setIsAnalyzing(false);
     }
 
+    const includedForRead = [filesRef.current.primary, ...filesRef.current.secondary].filter(
+      (file): file is NonNullable<typeof file> => Boolean(file && file.included && !file.personalData)
+    );
+    const reading = Promise.all(
+      uploadFilesToRead(userText, chronologicalFiles(includedForRead)).map((file) => ensureDocumentRead(file.id))
+    );
+
     try {
       if (isStoredCaseId(activeCaseIdRef.current)) await sendRoom(false);
-      await ensureSavedCase(userText);
+      await ensureSavedCase(userText, reading);
       if (isStoredCaseId(activeCaseIdRef.current)) await sendRoom(false);
     } catch (err) {
       if (saveOnly || !stillGoing()) return;
@@ -827,7 +838,7 @@ export function CaseWorkspace({
 
     if (!stillGoing()) return;
     void touchStoredCase(activeCaseIdRef.current);
-    await Promise.all([...pendingReads.current.values()]);
+    await reading;
 
     if (!stillGoing() || saveOnly) return;
 
@@ -1018,7 +1029,9 @@ export function CaseWorkspace({
     }).catch(() => undefined);
   };
 
-  const rememberDocumentText = (id: string, file: File, apply: (text: string) => void, block: boolean) => {
+  const rememberDocumentText = (id: string, file: File, apply: (text: string) => void, block: boolean): Promise<void> => {
+    const existing = pendingReads.current.get(id);
+    if (existing) return existing;
     const task = readDocument(file)
       .then(({ text, pages }) => {
         const stored =
@@ -1055,9 +1068,36 @@ export function CaseWorkspace({
         apply("");
       })
       .finally(() => {
-        pendingReads.current.delete(id);
+        if (pendingReads.current.get(id) === task) pendingReads.current.delete(id);
       });
     pendingReads.current.set(id, task);
+    return task;
+  };
+
+  const documentIsReady = (id: string) =>
+    (filePagesRef.current.get(id) || []).length > 0 || Boolean((fileTextRef.current.get(id) || "").trim());
+
+  const ensureDocumentRead = (id: string): Promise<void> => {
+    if (documentIsReady(id)) return Promise.resolve();
+    const existing = pendingReads.current.get(id);
+    if (existing) return existing;
+    const cached = fileBytesRef.current.get(id);
+    const publish = () => setFileEpoch((epoch) => epoch + 1);
+    if (cached) return rememberDocumentText(id, cached, publish, false);
+    let task: Promise<void> = Promise.resolve();
+    task = loadCaseFile(id)
+      .then(async (file) => {
+        if (!file || documentIsReady(id)) return;
+        fileBytesRef.current.set(id, file);
+        if (pendingReads.current.get(id) === task) pendingReads.current.delete(id);
+        await rememberDocumentText(id, file, publish, false);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (pendingReads.current.get(id) === task) pendingReads.current.delete(id);
+      });
+    pendingReads.current.set(id, task);
+    return task;
   };
 
   const readIntoDocument = (id: string, file: File, block: boolean) => {
@@ -1128,31 +1168,16 @@ export function CaseWorkspace({
       ...boot.secondary,
     ];
     for (const item of known) {
+      if (documentIsReady(item.id) || fileBytesRef.current.has(item.id)) continue;
       void loadCaseFile(item.id).then((file) => {
-        if (cancel || !file) return;
+        if (cancel || !file || fileBytesRef.current.has(item.id)) return;
         fileBytesRef.current.set(item.id, file);
-        if (item.personalData && !item.personalDataAccepted) {
-          void readDocument(file).then(({ text, pages }) => {
-            if (cancel) return;
-            heldUploads.current.set(item.id, { text, pages, fileName: file.name });
-          });
-          return;
-        }
-        const task = readDocument(file).then(({ text, pages }) => {
-          if (cancel) return;
-          if (!item.text) fileTextRef.current.set(item.id, text);
-          filePagesRef.current.set(item.id, pages);
-          indexUploadedPages(item.id, file.name, pages);
-          if (!item.text) setFileEpoch((epoch) => epoch + 1);
-        });
-        pendingReads.current.set(item.id, task.finally(() => pendingReads.current.delete(item.id)));
       });
     }
     return () => {
       cancel = true;
     };
-    // Kun ved åbning af sagen. Senere uploads gemmer selv teksten.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Kun ved åbning af sagen. Filerne læses først, når et spørgsmål skal bruge dem.
   }, [caseId]);
 
   const toggleUploadedFile = (id: string) => {
@@ -1182,8 +1207,12 @@ export function CaseWorkspace({
       indexUploadedPages(id, held.fileName, held.pages);
       heldUploads.current.delete(id);
     }
-    setPrimaryFile((current) => (current ? release(current) : current));
-    setSupplementaryFiles((current) => current.map(release));
+    const nextPrimary = filesRef.current.primary ? release(filesRef.current.primary) : null;
+    const nextSecondary = filesRef.current.secondary.map(release);
+    filesRef.current = { primary: nextPrimary, secondary: nextSecondary };
+    setPrimaryFile(nextPrimary);
+    setSupplementaryFiles(nextSecondary);
+    if (!held) void ensureDocumentRead(id);
     nameFromDocuments();
   };
 
@@ -1247,6 +1276,7 @@ export function CaseWorkspace({
     setUploadDownloadError("");
     setOpenUploadId(id);
     setLeftPanelTab("kilder");
+    void ensureDocumentRead(id);
   };
 
   const downloadUploadedFile = async (file: CaseDocument) => {
