@@ -2073,7 +2073,7 @@ export function CaseWorkspace({
                     <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                       <p className="text-sm font-semibold text-[#0F382C]">Sted i kilden: {chunkPlace(activeSnippet)}</p>
                       <span className="mt-3 block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                        Chunk
+                        Uddrag
                       </span>
                       <div className={`mt-2 rounded-lg border-l-4 border-emerald-600 bg-emerald-50/60 p-3 text-xs leading-relaxed text-slate-800 whitespace-pre-wrap ${sourceExpanded ? "" : "max-h-48 overflow-y-auto"}`}>
                         {activeSnippet.textSnippet}
