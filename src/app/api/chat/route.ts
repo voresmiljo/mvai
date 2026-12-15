@@ -504,69 +504,14 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
       };
     };
 
-    async function* textPieces(source: AsyncIterable<unknown>): AsyncGenerator<string> {
-      for await (const event of source) {
-        if (!event || typeof event !== "object") continue;
-        const row = event as {
-          type?: string;
-          delta?: { type?: string; text?: string };
-          choices?: { delta?: { content?: string | null } }[];
-        };
-        if (row.type === "content_block_delta" && row.delta?.type === "text_delta" && row.delta.text) {
-          yield row.delta.text;
-          continue;
-        }
-        const piece = row.choices?.[0]?.delta?.content;
-        if (piece) yield piece;
-      }
-    }
-
-    const streamReply = (source: AsyncIterable<unknown>, modelUsed: string) => {
-      const encoder = new TextEncoder();
-      let closed = false;
-      const body = new ReadableStream({
-        async start(controller) {
-          const send = (value: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`));
-          const close = () => {
-            if (closed) return;
-            closed = true;
-            controller.close();
-          };
-          let raw = "";
-          try {
-            send({ t: "open" });
-            for await (const piece of textPieces(source)) {
-              raw += piece;
-              send({ t: "delta", text: piece });
-            }
-            send(finishText(raw.trim() || "Ingen analyse kunne genereres.", modelUsed, true));
-          } catch (err) {
-            if (!req.signal.aborted) console.error("Svaret blev afbrudt:", err);
-            if (!closed) {
-              send(
-                raw.trim()
-                  ? finishText(raw.trim(), modelUsed, true)
-                  : {
-                      t: "done",
-                      text: LATE_ANSWER,
-                      sources: [],
-                      omittedSources,
-                      modelUsed: "",
-                      isLiveLLM: false,
-                    }
-              );
-            }
-          } finally {
-            close();
-          }
-        },
-      });
-      return new Response(body, {
-        headers: {
-          "Content-Type": "application/x-ndjson; charset=utf-8",
-          "Cache-Control": "no-cache, no-transform",
-          "X-Accel-Buffering": "no",
-        },
+    const replyJson = (responseText: string, modelUsed: string) => {
+      const done = finishText(responseText.trim() || "Ingen analyse kunne genereres.", modelUsed, true);
+      return NextResponse.json({
+        text: done.text,
+        sources: done.sources,
+        omittedSources: done.omittedSources,
+        modelUsed: done.modelUsed,
+        isLiveLLM: true,
       });
     };
 
@@ -593,11 +538,11 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
             : "claude-sonnet-5-5";
 
         const usedModel = model.includes("opus") ? "Claude Opus" : "Claude Sonnet";
-        const stream = anthropic.messages.stream(
+        // Modeller efter Claude Opus 4.6 afviser temperature under 1 med HTTP 400.
+        const reply = await anthropic.messages.create(
           {
             model,
-            max_tokens: aboutSources ? 500 : 1600,
-            temperature: 0.2,
+            max_tokens: aboutSources ? 800 : 1600,
             system: modelPrompt,
             output_config: { effort: "low" },
             messages: aboutSources
@@ -606,7 +551,11 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
           },
           { signal: modelSignal() }
         );
-        return streamReply(stream, usedModel);
+        const text = reply.content
+          .map((block) => (block.type === "text" ? block.text : ""))
+          .join("")
+          .trim();
+        return replyJson(text, usedModel);
       } catch (anthropicErr) {
         if (req.signal.aborted) return new Response(null, { status: 499 });
         if (gaveUp(anthropicErr)) {
@@ -643,11 +592,10 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
             model: process.env.OPENAI_MODEL || "gpt-4o",
             messages: formattedMessages,
             temperature: 0.2,
-            stream: true,
           },
           { signal: modelSignal() }
         );
-        return streamReply(completion, "GPT-4o");
+        return replyJson(completion.choices[0]?.message?.content || "", "GPT-4o");
       } catch (openAiErr) {
         if (req.signal.aborted) return new Response(null, { status: 499 });
         if (gaveUp(openAiErr)) {
