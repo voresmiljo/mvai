@@ -211,6 +211,21 @@ export function asksBeyondTheUploads(message: string): boolean {
   return BEYOND_THE_UPLOADS.test(message);
 }
 
+const THESE_SOURCES = new RegExp(`\\b(?:disse|de)\\s+(${COUNT_WORD_RE})\\s+(?:kilder|filer|dokumenter|bilag)\\b`, "i");
+
+function pointedUploadCount(message: string): number | null {
+  return latestUploadCount(message) ?? parseCount(message.match(THESE_SOURCES)?.[1] || "");
+}
+
+// Spørgsmålet holder udpegede kilder op mod sagen. Svaret skal bruge de øvrige kilder.
+export function uploadsHeldAgainstTheCase(message: string, names: string[]): string[] {
+  if (!asksBeyondTheUploads(message) || !/(?:kilde|filer?|dokument|bilag)/i.test(message)) return [];
+  const clean = names.map((name) => name.trim()).filter(Boolean);
+  const count = pointedUploadCount(message);
+  if (count) return newestUploadNames(clean, count);
+  return filesNamedInQuestion(message, clean);
+}
+
 export function localUploadScope(message: string, names: string[]): LocalUploadScope | null {
   if (asksBeyondTheUploads(message)) return null;
   const clean = names.map((name) => name.trim()).filter(Boolean);
