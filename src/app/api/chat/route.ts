@@ -486,6 +486,87 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
       ? `Du beskriver de kilder, brugeren har lagt under fanen Kildeupload. Skriv kort på dansk. Skriv om hver kilde i listen. Spring ingen over. For hver kilde: filnavnet som overskrift, derefter hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til. For en dom skal rettens resultat med. Det står ofte i uddraget lige før den sidste korte linje. Stop ikke ved dato og parter. Brug kun uddraget. Skriv ikke et tal efter sætningen, og skriv ikke en parentes med et tal. Kilden nævnes med sit fulde filnavn. Sig kildeupload, ikke sagsakt. Gæt ikke indholdet ud fra filnavnet. Nævn ikke en kilde, der ikke står i listen. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag.\n\nKILDEUPLOAD:\n${fileContext}\n\nUDDRAG:\n${sourcesContext}`
       : systemPrompt;
 
+    const finishText = (responseText: string, modelUsed: string, live: boolean) => {
+      const guarded = guardCitations(colleagueReply(message, responseText), sources);
+      const cited = renumberCitations(
+        citeChunkLists(markFileCitations(guarded, sources), sources.length),
+        sources
+      );
+      return {
+        t: "done" as const,
+        text: presentReply(message, cited.text, themes, coverageNames, searched),
+        sources: cited.sources,
+        omittedSources,
+        modelUsed,
+        isLiveLLM: live,
+      };
+    };
+
+    async function* textPieces(source: AsyncIterable<unknown>): AsyncGenerator<string> {
+      for await (const event of source) {
+        if (!event || typeof event !== "object") continue;
+        const row = event as {
+          type?: string;
+          delta?: { type?: string; text?: string };
+          choices?: { delta?: { content?: string | null } }[];
+        };
+        if (row.type === "content_block_delta" && row.delta?.type === "text_delta" && row.delta.text) {
+          yield row.delta.text;
+          continue;
+        }
+        const piece = row.choices?.[0]?.delta?.content;
+        if (piece) yield piece;
+      }
+    }
+
+    const streamReply = (source: AsyncIterable<unknown>, modelUsed: string) => {
+      const encoder = new TextEncoder();
+      let closed = false;
+      const body = new ReadableStream({
+        async start(controller) {
+          const send = (value: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`));
+          const close = () => {
+            if (closed) return;
+            closed = true;
+            controller.close();
+          };
+          let raw = "";
+          try {
+            for await (const piece of textPieces(source)) {
+              raw += piece;
+              send({ t: "delta", text: piece });
+            }
+            send(finishText(raw.trim() || "Ingen analyse kunne genereres.", modelUsed, true));
+          } catch (err) {
+            if (!req.signal.aborted) console.error("Svaret blev afbrudt:", err);
+            if (!closed) {
+              send(
+                raw.trim()
+                  ? finishText(raw.trim(), modelUsed, true)
+                  : {
+                      t: "done",
+                      text: LATE_ANSWER,
+                      sources: [],
+                      omittedSources,
+                      modelUsed: "",
+                      isLiveLLM: false,
+                    }
+              );
+            }
+          } finally {
+            close();
+          }
+        },
+      });
+      return new Response(body, {
+        headers: {
+          "Content-Type": "application/x-ndjson; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Accel-Buffering": "no",
+        },
+      });
+    };
+
     // 1. STANDARDMODEL: Claude Sonnet / Anthropic (hvis ANTHROPIC_API_KEY er konfigureret)
     if (anthropicApiKey) {
       try {
@@ -508,7 +589,8 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
             ? configuredModel
             : "claude-sonnet-5-5";
 
-        const anthropicResponse = await anthropic.messages.create(
+        const usedModel = model.includes("opus") ? "Claude Opus" : "Claude Sonnet";
+        const stream = anthropic.messages.stream(
           {
             model,
             max_tokens: aboutSources ? 900 : 2500,
@@ -521,30 +603,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
           },
           { signal: modelSignal() }
         );
-        const usedModel = model.includes("opus") ? "Claude Opus" : "Claude Sonnet";
-
-        const responseText =
-          anthropicResponse?.content
-            ? anthropicResponse.content
-                .filter((block) => block.type === "text" || "text" in block)
-                .map((block) => (block as { text?: string }).text || "")
-                .join("\n")
-                .trim() || "Ingen analyse kunne genereres."
-            : "Ingen analyse kunne genereres.";
-
-        const guarded = guardCitations(colleagueReply(message, responseText), sources);
-        const cited = renumberCitations(
-          citeChunkLists(markFileCitations(guarded, sources), sources.length),
-          sources
-        );
-
-        return NextResponse.json({
-          text: presentReply(message, cited.text, themes, coverageNames, searched),
-          sources: cited.sources,
-          omittedSources,
-          modelUsed: usedModel,
-          isLiveLLM: true,
-        });
+        return streamReply(stream, usedModel);
       } catch (anthropicErr) {
         if (req.signal.aborted) return new Response(null, { status: 499 });
         if (gaveUp(anthropicErr)) {
@@ -581,27 +640,11 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
             model: process.env.OPENAI_MODEL || "gpt-4o",
             messages: formattedMessages,
             temperature: 0.2,
+            stream: true,
           },
           { signal: modelSignal() }
         );
-
-        const responseText =
-          completion.choices[0]?.message?.content ||
-          "Ingen analyse kunne genereres.";
-
-        const guarded = guardCitations(colleagueReply(message, responseText), sources);
-        const cited = renumberCitations(
-          citeChunkLists(markFileCitations(guarded, sources), sources.length),
-          sources
-        );
-
-        return NextResponse.json({
-          text: presentReply(message, cited.text, themes, coverageNames, searched),
-          sources: cited.sources,
-          omittedSources,
-          modelUsed: "GPT-4o",
-          isLiveLLM: true,
-        });
+        return streamReply(completion, "GPT-4o");
       } catch (openAiErr) {
         if (req.signal.aborted) return new Response(null, { status: 499 });
         if (gaveUp(openAiErr)) {

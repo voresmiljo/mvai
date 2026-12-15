@@ -70,6 +70,46 @@ interface SourceSnippet {
   sourceType?: string;
 }
 
+async function readChatAnswer(
+  res: Response,
+  onDelta: (text: string) => void
+): Promise<{
+  text?: string;
+  warning?: string;
+  sources?: ChatMessage["sources"];
+  omittedSources?: unknown;
+  modelUsed?: string;
+  isLiveLLM?: boolean;
+}> {
+  const type = res.headers.get("content-type") || "";
+  if (!type.includes("ndjson") || !res.body) return (await res.json()) as { text?: string };
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  let shown = "";
+  let finished: { text?: string; warning?: string; sources?: ChatMessage["sources"]; omittedSources?: unknown; modelUsed?: string; isLiveLLM?: boolean } | null = null;
+  const take = (line: string) => {
+    if (!line.trim()) return;
+    const event = JSON.parse(line) as { t?: string; text?: string; warning?: string; sources?: ChatMessage["sources"]; omittedSources?: unknown; modelUsed?: string; isLiveLLM?: boolean };
+    if (event.t === "delta" && event.text) {
+      shown += event.text;
+      onDelta(shown);
+      return;
+    }
+    if (event.t === "done") finished = event;
+  };
+  while (true) {
+    const step = await reader.read();
+    if (step.done) break;
+    pending += decoder.decode(step.value, { stream: true });
+    const lines = pending.split("\n");
+    pending = lines.pop() || "";
+    for (const line of lines) take(line);
+  }
+  if (pending.trim()) take(pending);
+  return finished || { text: shown, sources: [], isLiveLLM: Boolean(shown) };
+}
+
 interface ChatMessage {
   id: string;
   sender: "user" | "ai";
@@ -829,12 +869,12 @@ export function CaseWorkspace({
     );
     const needed = uploadFilesToRead(userText, chronologicalFiles(includedForRead));
     await Promise.all(needed.map((file) => rememberStoredText(file.id)));
-    void Promise.all(needed.filter((file) => !documentIsReady(file.id)).map((file) => ensureDocumentRead(file.id)));
+    void sendRoom(false);
 
     try {
-      if (isStoredCaseId(activeCaseIdRef.current)) await sendRoom(false);
-      await ensureSavedCase(userText);
-      if (isStoredCaseId(activeCaseIdRef.current)) await sendRoom(false);
+      if (!isStoredCaseId(activeCaseIdRef.current) || (!titledFromQuestion.current && isPlaceholderTitle(savedTitle.current))) {
+        await ensureSavedCase(userText);
+      }
     } catch (err) {
       if (saveOnly || !stillGoing()) return;
       pendingQuestion.current = null;
@@ -951,7 +991,20 @@ export function CaseWorkspace({
         throw new Error("Fejl fra analyse-API");
       }
 
-      const data = await res.json();
+      const data = await readChatAnswer(res, (partial) => {
+        if (!stillGoing()) return;
+        const aiId = `msg-live-${userMsg.id}`;
+        setMessages((prev) => {
+          const live = {
+            id: aiId,
+            sender: "ai" as const,
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+            text: partial,
+            sources: [] as ChatMessage["sources"],
+          };
+          return prev.some((item) => item.id === aiId) ? prev.map((item) => (item.id === aiId ? { ...item, text: partial } : item)) : [...prev, live];
+        });
+      });
       if (!stillGoing()) return;
       const rawReply = typeof data.text === "string" ? data.text.trim() : "";
       const reply = createOutput ? resumeText(rawReply) : rawReply;
@@ -980,7 +1033,11 @@ export function CaseWorkspace({
       };
 
       pendingQuestion.current = null;
-      setMessages((prev) => [...prev, aiMsg]);
+      const aiId = `msg-live-${userMsg.id}`;
+      setMessages((prev) => {
+        const ready = { ...aiMsg, id: aiId };
+        return prev.some((item) => item.id === aiId) ? prev.map((item) => (item.id === aiId ? ready : item)) : [...prev, ready];
+      });
       if (aiMsg.placedInOutput) {
         storeOutput(createdOutputTitle(userText), reply);
       }
@@ -988,14 +1045,15 @@ export function CaseWorkspace({
       if (!stillGoing()) return;
       pendingQuestion.current = null;
       const timedOut = err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError");
+      const aiId = `msg-live-${userMsg.id}`;
       const aiMsg: ChatMessage = {
-        id: `msg-${Date.now() + 1}`,
+        id: aiId,
         sender: "ai",
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         text: timedOut ? LATE_ANSWER : "Svaret kunne ikke hentes. Prøv igen.",
         sources: [],
       };
-      setMessages((prev) => [...prev, aiMsg]);
+      setMessages((prev) => (prev.some((item) => item.id === aiId) ? prev.map((item) => (item.id === aiId ? aiMsg : item)) : [...prev, aiMsg]));
     } finally {
       if (run === answerRun.current) {
         answerAbort.current = null;
