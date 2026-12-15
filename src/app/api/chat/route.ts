@@ -8,7 +8,7 @@ import { citeChunkLists } from "@/lib/kildeCitation";
 import type { DocumentPage } from "@/lib/documentText";
 import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
 import { archiveAnswer, waitsForUser, withSearchCoverage } from "@/lib/sourceInquiry";
-import { uploadListAnswer } from "@/lib/uploadList";
+import { localUploadScope, uploadListAnswer } from "@/lib/uploadList";
 import { asksToCreateOutput, resumeText } from "@/lib/outputSave";
 import { THEME_FOLDERS } from "@/lib/themeFolders";
 import { searchSupabaseLegalSources } from "@/lib/vectorSearch";
@@ -270,8 +270,10 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     ];
     const uploadNames = uploadFiles.map((file) => file.name);
     const listedNames = namedUploads ?? uploadNames;
-    const searched = decidedSearch(searchRaw);
-    const filesForAnswer = uploadFiles;
+    const known = localUploadScope(message, listedNames);
+    const searched = known ? { folders: false as const, overview: true as const } : decidedSearch(searchRaw);
+    const allowed = new Set(known?.names ?? []);
+    const filesForAnswer = allowed.size ? uploadFiles.filter((file) => allowed.has(file.name)) : uploadFiles;
     const coverageNames = uploadNames;
     const listed = uploadListAnswer(message, listedNames);
     if (listed) {

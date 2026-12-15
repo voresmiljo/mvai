@@ -178,6 +178,43 @@ export function newestUploadNames(names: string[], count: number): string[] {
   return names.map((name) => name.trim()).filter(Boolean).slice(-count);
 }
 
+export type LocalUploadScope = {
+  names: string[] | null;
+  folders: false;
+  overview: true;
+};
+
+function hasExtraTopic(message: string, chosen: string[]): boolean {
+  const nameWords = new Set(chosen.flatMap((name) => foldedWords(name)));
+  return foldedWords(message).some(
+    (word) => !isRecentFiller(word) && !nameWords.has(word) && word !== "bilag" && !/^\d+$/.test(word)
+  );
+}
+
+// Spørgsmålet handler kun om, hvad kilderne i kildeupload er.
+// Så afgøres søgningen her, uden et ekstra kald til Claude Sonnet 5.5.
+// Nævner spørgsmålet også sagen, retten eller de øvrige kilder, returneres null.
+export function localUploadScope(message: string, names: string[]): LocalUploadScope | null {
+  const clean = names.map((name) => name.trim()).filter(Boolean);
+  const latest = describesLatestUploads(message);
+  if (latest) {
+    const picked = newestUploadNames(clean, latest);
+    return {
+      names: picked.length > 0 && picked.length < clean.length ? picked : null,
+      folders: false,
+      overview: true,
+    };
+  }
+  if (!asksAboutUploads(message)) return null;
+  const named = filesNamedInQuestion(message, clean);
+  if (hasExtraTopic(message, named)) return null;
+  return {
+    names: named.length > 0 && named.length < clean.length ? named : null,
+    folders: false,
+    overview: true,
+  };
+}
+
 export function asksForUploadedFiles(message: string): boolean {
   const text = message.replace(/\s+/g, " ").trim();
   if (!text || text.length > 500) return false;

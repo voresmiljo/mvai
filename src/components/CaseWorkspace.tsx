@@ -14,7 +14,7 @@ import { downloadNote } from "@/lib/noteDownload";
 import { asksToCreateOutput, createdOutputTitle, isOutputSaveOnly, outputDraft, resumeText } from "@/lib/outputSave";
 import { modelDialogue } from "@/lib/chatTurns";
 import { LATE_ANSWER } from "@/lib/functionDuration";
-import { uploadListAnswer } from "@/lib/uploadList";
+import { localUploadScope, uploadListAnswer } from "@/lib/uploadList";
 import type { SearchScope } from "@/lib/searchScope";
 import { pagesForOverview, pagesForQuestion, textForOverview, textForQuestion } from "@/lib/uploadChunks";
 import { chunkPlace } from "@/lib/kildeCitation";
@@ -836,8 +836,9 @@ export function CaseWorkspace({
       ...filesRef.current.secondary.map((file) => file.name),
     ];
     const wide: SearchScope = { names: null, folders: true, overview: false };
-    let scope = wide;
-    if (!uploadListAnswer(userText, uploadOrder)) {
+    const known = uploadListAnswer(userText, uploadOrder) ? null : localUploadScope(userText, uploadOrder);
+    let scope: SearchScope = known ?? wide;
+    if (!known && !uploadListAnswer(userText, uploadOrder)) {
       try {
         const scopeRes = await fetch("/api/search-scope", {
           method: "POST",
