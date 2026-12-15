@@ -184,32 +184,24 @@ export type LocalUploadScope = {
   overview: true;
 };
 
-function hasExtraTopic(message: string, chosen: string[]): boolean {
-  const nameWords = new Set(chosen.flatMap((name) => foldedWords(name)));
-  return foldedWords(message).some(
-    (word) => !isRecentFiller(word) && !nameWords.has(word) && word !== "bilag" && !/^\d+$/.test(word)
-  );
+// Spørgsmålet handler om kilderne i kildeupload. Et emne i kilderne ændrer ikke søgningen.
+// Sagen, retten, loven eller de øvrige kilder gør, at der søges i alle tilvalgte kilder og mapper.
+const BEYOND_THE_UPLOADS =
+  /relat|sammenh[æa]ng|\bmin sag\b|\bsagen\b|i forhold til|grundmapp|temamapp|øvrige kilder|andre kilder|lovgrundlag|retsgrundlag|direktiv|bekendtgørelse|miljøvurderingslov/i;
+
+export function asksBeyondTheUploads(message: string): boolean {
+  return BEYOND_THE_UPLOADS.test(message);
 }
 
-// Spørgsmålet handler kun om, hvad kilderne i kildeupload er.
-// Så afgøres søgningen her, uden et ekstra kald til Claude Sonnet 5.5.
-// Nævner spørgsmålet også sagen, retten eller de øvrige kilder, returneres null.
 export function localUploadScope(message: string, names: string[]): LocalUploadScope | null {
+  if (asksBeyondTheUploads(message)) return null;
   const clean = names.map((name) => name.trim()).filter(Boolean);
-  const latest = describesLatestUploads(message);
-  if (latest) {
-    const picked = newestUploadNames(clean, latest);
-    return {
-      names: picked.length > 0 && picked.length < clean.length ? picked : null,
-      folders: false,
-      overview: true,
-    };
-  }
-  if (!asksAboutUploads(message)) return null;
-  const named = filesNamedInQuestion(message, clean);
-  if (hasExtraTopic(message, named)) return null;
+  const latest = latestUploadCount(message);
+  const about = asksAboutUploads(message);
+  if (!about && !(latest && /(?:kilde|dokument|fil|upload|bilag)/i.test(message))) return null;
+  const picked = latest ? newestUploadNames(clean, latest) : filesNamedInQuestion(message, clean);
   return {
-    names: named.length > 0 && named.length < clean.length ? named : null,
+    names: picked.length > 0 && picked.length < clean.length ? picked : null,
     folders: false,
     overview: true,
   };

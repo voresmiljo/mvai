@@ -182,7 +182,11 @@ export function withSearchCoverage(
 ): string {
   const folded = foldRiskIntoBody(text).replace(/\n*_?Søgning foretaget i:[^\n]*_?\s*$/i, "").trim();
   if (waitsForUser(message)) return folded;
-  if (decided?.overview) return folded;
+  if (decided?.overview) {
+    const files = uploads.map((name) => name.trim()).filter(Boolean);
+    if (!files.length) return folded;
+    return `${folded}\n\nSøgning foretaget i: ${files.join(" + ")}`;
+  }
   if (decided && !decided.folders) {
     const note = omittedFolderNote(message, themes, folded);
     const body = note ? `${folded}\n\n${note}` : folded;

@@ -14,6 +14,7 @@ function blocksFrom(text: string): Block[] {
   let numbered: string[] = [];
   let bullets: string[] = [];
   let paragraph: string[] = [];
+  let blankRun = 0;
 
   const flushParagraph = () => {
     if (!paragraph.length) return;
@@ -39,22 +40,28 @@ function blocksFrom(text: string): Block[] {
   for (const line of text.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed) {
-      flush();
+      blankRun += 1;
+      if (blankRun >= 2) flush();
       continue;
     }
     const heading = trimmed.match(/^#{1,3}\s+(.+)$/);
     if (heading) {
       flush();
+      blankRun = 0;
       blocks.push({ kind: "heading", text: heading[1] });
       continue;
     }
     const number = trimmed.match(/^\d+\.\s+(.+)$/);
     if (number) {
+      if (blankRun && !numbered.length) flush();
+      blankRun = 0;
       flushParagraph();
       flushBullets();
       numbered.push(number[1]);
       continue;
     }
+    if (blankRun) flush();
+    blankRun = 0;
     const bullet = trimmed.match(/^[*-]\s+(.+)$/);
     if (bullet) {
       flushParagraph();
