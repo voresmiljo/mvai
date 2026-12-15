@@ -36,6 +36,38 @@ export function chunkPlace(source: { id?: string; lawSection?: string; citation?
   return "Ikke sidetal. Søg i den hentede fil efter de første ord i teksten herunder.";
 }
 
+// Samme kilde beholder samme nummer, også når den har flere uddrag.
+export function kildeContext(sources: { title?: string; pdfFileName?: string; textSnippet?: string }[]): string {
+  const numbers = kildeNumbers(sources);
+  const groups: { n: number; title: string; excerpts: string[] }[] = [];
+  sources.forEach((source, index) => {
+    const n = numbers[index] || index + 1;
+    let group = groups.find((item) => item.n === n);
+    if (!group) {
+      group = { n, title: (source.pdfFileName || source.title || "").trim(), excerpts: [] };
+      groups.push(group);
+    }
+    const excerpt = (source.textSnippet || "").trim().slice(0, 1800);
+    if (excerpt) group.excerpts.push(excerpt);
+  });
+  return groups
+    .map((group) => `[${group.n}] ${group.title}\n${group.excerpts.map((text) => `"${text}"`).join("\n\n")}`)
+    .join("\n\n");
+}
+
+const BORROWED_MARK = /\[\d{1,2}\]|\(\s*\d{1,2}\s*\)/g;
+const SENTENCE_NUMBER = /(?<!§\s*)(?<!nr\.\s*)(?<!stk\.\s*)(?<!s\.\s*)(?<!side\s*)(?<![\d.])\d{1,2}\.(?=\s+[A-ZÆØÅ])/g;
+
+// Tal, modellen selv har sat på sætningerne, er ikke kildehenvisninger.
+export function stripBorrowedNumbers(line: string): string {
+  return line
+    .replace(BORROWED_MARK, "")
+    .replace(SENTENCE_NUMBER, ".")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+\./g, ".")
+    .replace(/[ \t]+$/g, "");
+}
+
 export function citeChunkLists(text: string, sourceCount: number): string {
   if (sourceCount < 1) return text;
   return text.replace(/\((\d{1,2}(?:\s*,\s*(?:og\s+)?\d{1,2})+)\)/g, (full, inner: string) => {
