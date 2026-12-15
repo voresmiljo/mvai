@@ -98,7 +98,10 @@ const COUNT_NEAR_UPLOAD = new RegExp(
   `\\b(${COUNT_WORD_RE})\\b.{0,48}(?:upl[oa]+d\\w*|lagt op)|(?:upl[oa]+d\\w*|lagt op).{0,48}\\b(${COUNT_WORD_RE})\\b`,
   "i"
 );
-const LATEST_COUNT = new RegExp(`\\bseneste\\s+(${COUNT_WORD_RE})\\b|\\b(${COUNT_WORD_RE})\\s+seneste\\b`, "i");
+const LATEST_COUNT = new RegExp(
+  `\\b(?:seneste|nyeste|sidste)\\s+(${COUNT_WORD_RE})\\b|\\b(${COUNT_WORD_RE})\\s+(?:seneste|nyeste|sidste)\\b`,
+  "i"
+);
 
 function parseCount(raw: string): number | null {
   const key = raw.toLowerCase() === "én" ? "en" : raw.toLowerCase();
@@ -142,6 +145,9 @@ export type UploadResearch = {
   skipLegal: boolean;
 };
 
+// To generelle undtagelser. Ellers søges alle tilvalgte kilder og mapper.
+// 1. Spørgsmålet udpeger et udsnit: det nævner filerne, eller det tæller de seneste uploadede kilder.
+// 2. Spørgsmålet kun handler om, hvad kilderne er. Så læses de som overblik, og mapperne søges ikke.
 export function uploadResearch(message: string, names: string[]): UploadResearch {
   const clean = names.map((name) => name.trim()).filter(Boolean);
   const latest = latestUploadCount(message);
@@ -152,11 +158,11 @@ export function uploadResearch(message: string, names: string[]): UploadResearch
   const extraTopic = foldedWords(message).some(
     (word) => !isRecentFiller(word) && !nameWords.has(word) && word !== "bilag" && !/^\d+$/.test(word)
   );
-  const overview = asksAboutUploads(message) || describesLatestUploads(message) !== null || (chosen.length > 0 && !extraTopic);
+  const aboutTheSources = asksAboutUploads(message) || describesLatestUploads(message) !== null || (chosen.length > 0 && !extraTopic);
   return {
     names: chosen.length ? chosen : null,
-    overview,
-    skipLegal: overview || chosen.length > 0,
+    overview: aboutTheSources,
+    skipLegal: aboutTheSources || chosen.length > 0,
   };
 }
 

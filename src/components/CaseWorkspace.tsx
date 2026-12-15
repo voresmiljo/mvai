@@ -15,7 +15,7 @@ import { asksToCreateOutput, createdOutputTitle, isOutputSaveOnly, outputDraft, 
 import { modelDialogue } from "@/lib/chatTurns";
 import { LATE_ANSWER } from "@/lib/functionDuration";
 import { uploadResearch } from "@/lib/uploadList";
-import { asksAboutUploads, pagesForOverview, pagesForQuestion, textForOverview, textForQuestion } from "@/lib/uploadChunks";
+import { pagesForOverview, pagesForQuestion, textForOverview, textForQuestion } from "@/lib/uploadChunks";
 import { sourceFileTitle } from "@/lib/sourceSummary";
 import { buildQuestion } from "@/lib/promptSupport";
 import { INITIAL_CASES } from "@/lib/casesData";
@@ -845,16 +845,8 @@ export function CaseWorkspace({
         if (pages.length) return { text: "", pages: pagesForOverview(pages) };
         return { text: textForOverview(text), pages: [] };
       }
-      if (pages.length) {
-        const matched = pagesForQuestion(pages, userText);
-        if (matched.length) return { text: "", pages: matched };
-        if (focusNames) return { text: "", pages: pagesForOverview(pages) };
-        return { text: "", pages: [] };
-      }
-      const matchedText = textForQuestion(text, userText);
-      if (matchedText) return { text: matchedText, pages: [] };
-      if (focusNames) return { text: textForOverview(text), pages: [] };
-      return { text: "", pages: [] };
+      if (pages.length) return { text: "", pages: pagesForQuestion(pages, userText) };
+      return { text: textForQuestion(text, userText), pages: [] };
     };
 
     try {

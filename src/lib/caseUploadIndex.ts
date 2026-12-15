@@ -209,8 +209,9 @@ export async function caseActSources(input: {
   const vectorHitsFor = found || [];
   const groups: RetrievedSource[][] = [];
   for (const file of ordered) {
-    const fromText = selectUploadChunks(input.question, searchChunksFromPages(file.id, file.name, file.pages), 2, true)
-      .map((chunk) => uploadChunkSource(chunk, 70));
+    const matched = selectUploadChunks(input.question, searchChunksFromPages(file.id, file.name, file.pages), 2, true);
+    const fromText = (matched.length ? matched : overviewChunks(searchChunksFromPages(file.id, file.name, file.pages)).slice(0, 1))
+      .map((chunk) => uploadChunkSource(chunk, matched.length ? 70 : 40));
     const fromVector = vectorHitsFor.filter((source) => belongsToFile(source, file.id)).slice(0, 2);
     const group: RetrievedSource[] = [];
     for (const source of [...fromText, ...fromVector]) {

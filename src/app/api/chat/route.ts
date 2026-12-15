@@ -269,9 +269,11 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       });
     }
     const uploadLabels = filesForAnswer.map((file, index) => (index === 0 && primaryFile && file.name === primaryFile.name ? `${file.name} (primær)` : file.name));
-    const scopedNote = research.names ? "Spørgsmålet gælder kun disse kilder. Andre afkrydsede kilder er ikke søgt.\n" : "";
+    const scopedNote = research.names
+      ? "Spørgsmålet udpeger disse kilder. De andre tilvalgte kilder og mapper er ikke søgt. Brug kun uddragene fra de udpegede kilder.\n"
+      : "Spørgsmålet udpeger ikke et udsnit. Alle tilvalgte kilder og mapper er søgt. Brug uddragene fra dem.\n";
     const fileContext = uploadLabels.length
-      ? `${scopedNote}Afkrydsede kilder i kildeupload: ${uploadLabels.join(", ")}.\nUddragene står i kildelisten som KILDEUPLOAD med dokumentnavn og sidetal. Brug uddraget fra den fil, spørgsmålet gælder. En anden afkrydset fil må ikke træde i stedet. Henvis med kildens nummer. Nævn et sidetal kun når afsnittet har et. Sig aldrig, at du ikke kan læse en afkrydset kilde i kildeupload. Hvis brugeren spørger, om du kan læse kilden, så svar ud fra uddragene: Ja, jeg kan se kilden [dokumentnavn] i kildeupload. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre uddraget selv er det lovdefinerede dokument. Sagens titel er kun en overskrift.`
+      ? `${scopedNote}Afkrydsede kilder i kildeupload: ${uploadLabels.join(", ")}.\nUddragene står i kildelisten som KILDEUPLOAD med dokumentnavn og sidetal. Henvis med kildens nummer. Nævn et sidetal kun når afsnittet har et. Sig aldrig, at du ikke kan læse en afkrydset kilde i kildeupload. Hvis brugeren spørger, om du kan læse kilden, så svar ud fra uddragene: Ja, jeg kan se kilden [dokumentnavn] i kildeupload. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre uddraget selv er det lovdefinerede dokument. Sagens titel er kun en overskrift.`
       : "Der er ikke afkrydset en kilde i kildeupload. Nævn ikke et manglende dokument, medmindre brugeren spørger til kilderne i kildeupload.";
     const priorTurns = modelDialogue(history);
     const dialogue = priorTurns

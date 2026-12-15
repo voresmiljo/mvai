@@ -82,7 +82,7 @@ export function textForOverview(text: string): string {
 export function pagesForQuestion(pages: DocumentPage[], question: string): DocumentPage[] {
   if (!pages.length) return [];
   const picked = selectUploadChunks(question, searchChunksFromPages("xxx", "xxx", pages), 4, true);
-  if (!picked.length) return [];
+  if (!picked.length) return pagesForOverview(pages);
   return picked.map((chunk) => ({ page: chunk.page, text: chunk.content }));
 }
 
@@ -90,7 +90,7 @@ export function textForQuestion(text: string, question: string): string {
   const clean = text.trim();
   if (!clean) return "";
   const picked = selectUploadChunks(question, searchChunksFromPages("xxx", "xxx", [{ page: null, text: clean }]), 4, true);
-  if (!picked.length) return "";
+  if (!picked.length) return textForOverview(clean);
   return picked.map((chunk) => chunk.content).join("\n\n");
 }
 
