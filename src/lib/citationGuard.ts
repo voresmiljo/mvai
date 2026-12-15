@@ -275,7 +275,17 @@ function withMark(text: string, index: number): string {
   return `${trimmed} [${index}]`;
 }
 
-function citeSection(body: string, chunks: FileChunk[]): string {
+function markdownTitle(line: string): string | null {
+  const match = line.trim().match(/^#{1,3}\s+(.+)$/);
+  return match ? match[1].trim() : null;
+}
+
+function finishedSentence(text: string): boolean {
+  const bare = text.replace(/\[\d{1,2}\]/g, "").trim();
+  return /[.!?]$/.test(bare);
+}
+
+function citeSection(body: string, chunks: FileChunk[], force = true): string {
   const cleaned = body
     .split("\n")
     .map((line) => stripBorrowedNumbers(line))
@@ -296,7 +306,8 @@ function citeSection(body: string, chunks: FileChunk[]): string {
     return best?.index ?? null;
   });
   const used = [...new Set(picks.filter((index): index is number => index != null))];
-  if (used.length <= 1) return withMark(cleaned, used[0] ?? usable[0].index);
+  if (used.length === 0) return force ? withMark(cleaned, usable[0].index) : cleaned;
+  if (used.length === 1) return withMark(cleaned, used[0]);
 
   const runs: { text: string; index: number | null }[] = [];
   sentences.forEach((sentence, position) => {
@@ -363,21 +374,45 @@ export function markFileCitations(text: string, sources: GuardableSource[]): str
   const flush = () => {
     if (!buffer.length) return;
     const body = buffer.join("\n");
-    out.push(current ? citeSection(body, current) : collapseSameChunk(body));
+    out.push(current ? citeSection(body, current) : citeSection(body, uploads, false));
     buffer = [];
+  };
+
+  const fileHeading = (part: string) => {
+    const title = markdownTitle(part);
+    if (!title) return false;
+    const plain = title.toLowerCase();
+    return uploads.some((item) => plain === item.title.toLowerCase() || plain === item.stem);
   };
 
   for (const line of lines) {
     const heading = headingOf(line, uploads);
-    if (!heading) {
-      buffer.push(line);
+    if (heading) {
+      flush();
+      current = heading.chunks;
+      out.push(`### ${heading.title}`);
+      buffer = heading.rest ? [heading.rest] : [];
       continue;
     }
-    flush();
-    current = heading.chunks;
-    out.push(`### ${heading.title}`);
-    buffer = heading.rest ? [heading.rest] : [];
+    if (markdownTitle(line)) {
+      flush();
+      current = null;
+      out.push(line.trim());
+      buffer = [];
+      continue;
+    }
+    buffer.push(line);
   }
   flush();
-  return out.filter((part) => part.trim()).join("\n\n");
+  const parts = out.filter((part) => part.trim());
+  if (parts.length && markdownTitle(parts[parts.length - 1]) && !fileHeading(parts[parts.length - 1])) parts.pop();
+  if (
+    parts.length >= 2 &&
+    markdownTitle(parts[parts.length - 2]) &&
+    !fileHeading(parts[parts.length - 2]) &&
+    !finishedSentence(parts[parts.length - 1])
+  ) {
+    parts.splice(parts.length - 2, 2);
+  }
+  return parts.join("\n\n");
 }
