@@ -14,7 +14,8 @@ import { downloadNote } from "@/lib/noteDownload";
 import { asksToCreateOutput, createdOutputTitle, isOutputSaveOnly, outputDraft, resumeText } from "@/lib/outputSave";
 import { modelDialogue } from "@/lib/chatTurns";
 import { LATE_ANSWER } from "@/lib/functionDuration";
-import { uploadResearch } from "@/lib/uploadList";
+import { uploadListAnswer } from "@/lib/uploadList";
+import type { SearchScope } from "@/lib/searchScope";
 import { pagesForOverview, pagesForQuestion, textForOverview, textForQuestion } from "@/lib/uploadChunks";
 import { sourceFileTitle } from "@/lib/sourceSummary";
 import { buildQuestion } from "@/lib/promptSupport";
@@ -833,9 +834,36 @@ export function CaseWorkspace({
       ...(filesRef.current.primary ? [filesRef.current.primary.name] : []),
       ...filesRef.current.secondary.map((file) => file.name),
     ];
-    const research = uploadResearch(userText, uploadOrder);
-    const overview = research.overview;
-    const focusNames = research.names ? new Set(research.names) : null;
+    const wide: SearchScope = { names: null, folders: true, overview: false };
+    let scope = wide;
+    if (!uploadListAnswer(userText, uploadOrder)) {
+      try {
+        const scopeRes = await fetch("/api/search-scope", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
+          body: JSON.stringify({ message: userText, names: uploadOrder, themes: selectedThemes }),
+        });
+        if (scopeRes.ok) {
+          const data = (await scopeRes.json()) as Partial<SearchScope>;
+          const names = Array.isArray(data.names)
+            ? data.names.filter((name): name is string => typeof name === "string" && uploadOrder.includes(name))
+            : null;
+          const folders = data.folders !== false;
+          scope = {
+            names: names && names.length && names.length < uploadOrder.length ? names : null,
+            folders,
+            overview: data.overview === true && !folders,
+          };
+        }
+      } catch {
+        if (!stillGoing()) return;
+        scope = wide;
+      }
+    }
+    if (!stillGoing() || saveOnly) return;
+    const overview = scope.overview;
+    const focusNames = scope.names ? new Set(scope.names) : null;
     const keepFile = (file: { name: string; included: boolean; personalData?: string }) =>
       file.included && !file.personalData && (!focusNames || focusNames.has(file.name));
     const filePayload = (file: { id: string; text?: string }) => {
@@ -879,6 +907,7 @@ export function CaseWorkspace({
             ...(filesRef.current.primary ? [filesRef.current.primary.name] : []),
             ...filesRef.current.secondary.map((file) => file.name),
           ],
+          search: { folders: scope.folders, overview: scope.overview },
           history: overview ? [] : modelDialogue(messages),
           output: overview
             ? []

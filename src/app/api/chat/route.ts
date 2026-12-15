@@ -7,7 +7,7 @@ import { guardCitations, markFileCitations } from "@/lib/citationGuard";
 import type { DocumentPage } from "@/lib/documentText";
 import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
 import { archiveAnswer, waitsForUser, withSearchCoverage } from "@/lib/sourceInquiry";
-import { uploadListAnswer, uploadResearch } from "@/lib/uploadList";
+import { uploadListAnswer } from "@/lib/uploadList";
 import { asksToCreateOutput, resumeText } from "@/lib/outputSave";
 import { THEME_FOLDERS } from "@/lib/themeFolders";
 import { searchSupabaseLegalSources } from "@/lib/vectorSearch";
@@ -109,6 +109,7 @@ interface RequestBody {
   history?: Array<{ sender: "user" | "ai"; text: string }>;
   output?: Array<{ id?: string; title?: string; content?: string; date?: string }>;
   uploads?: unknown;
+  search?: { folders?: boolean; overview?: boolean };
 }
 
 function uploadPages(value: unknown): DocumentPage[] {
@@ -147,7 +148,20 @@ function uploadedDocument(value: unknown): { id: string; name: string; text: str
 
 const WAIT_REPLY = "Modtaget. Jeg venter, til du stiller spørgsmålet.";
 
-function presentReply(message: string, text: string, themes: string[], uploads: string[]): string {
+function decidedSearch(value: unknown): { folders: boolean; overview: boolean } {
+  if (!value || typeof value !== "object") return { folders: true, overview: false };
+  const row = value as { folders?: unknown; overview?: unknown };
+  const folders = row.folders === false ? false : true;
+  return { folders, overview: row.overview === true && !folders };
+}
+
+function presentReply(
+  message: string,
+  text: string,
+  themes: string[],
+  uploads: string[],
+  searched: { folders: boolean; overview: boolean }
+): string {
   const shaped = shapeReply(text);
   if (waitsForUser(message)) {
     const first = shaped.split(/\n\s*\n/)[0]?.trim() || "";
@@ -157,7 +171,7 @@ function presentReply(message: string, text: string, themes: string[], uploads: 
     return WAIT_REPLY;
   }
   if (asksToCreateOutput(message)) return resumeText(shaped);
-  return withSearchCoverage(shaped, themes, uploads, message);
+  return withSearchCoverage(shaped, themes, uploads, message, searched);
 }
 
 export async function POST(req: Request) {
@@ -175,6 +189,7 @@ export async function POST(req: Request) {
       history = [],
       output = [],
       uploads: uploadsRaw,
+      search: searchRaw,
     } = body;
 
     if (!message || typeof message !== "string") {
@@ -254,11 +269,9 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     ];
     const uploadNames = uploadFiles.map((file) => file.name);
     const listedNames = namedUploads ?? uploadNames;
-    const research = uploadResearch(message, listedNames);
-    const filesForAnswer = research.names
-      ? uploadFiles.filter((file) => research.names?.includes(file.name))
-      : uploadFiles;
-    const coverageNames = research.names ?? uploadNames;
+    const searched = decidedSearch(searchRaw);
+    const filesForAnswer = uploadFiles;
+    const coverageNames = uploadNames;
     const listed = uploadListAnswer(message, listedNames);
     if (listed) {
       return NextResponse.json({
@@ -269,9 +282,9 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       });
     }
     const uploadLabels = filesForAnswer.map((file, index) => (index === 0 && primaryFile && file.name === primaryFile.name ? `${file.name} (primær)` : file.name));
-    const scopedNote = research.names
-      ? "Spørgsmålet udpeger disse kilder. De andre tilvalgte kilder og mapper er ikke søgt. Brug kun uddragene fra de udpegede kilder.\n"
-      : "Spørgsmålet udpeger ikke et udsnit. Alle tilvalgte kilder og mapper er søgt. Brug uddragene fra dem.\n";
+    const scopedNote = searched.folders
+      ? "Alle tilvalgte kilder og mapper er søgt. Brug uddragene fra dem.\n"
+      : "Spørgsmålet handler om de medsendte kilder. Andre kilder og mapperne er ikke søgt.\n";
     const fileContext = uploadLabels.length
       ? `${scopedNote}Afkrydsede kilder i kildeupload: ${uploadLabels.join(", ")}.\nUddragene står i kildelisten som KILDEUPLOAD med dokumentnavn og sidetal. Henvis med kildens nummer. Nævn et sidetal kun når afsnittet har et. Sig aldrig, at du ikke kan læse en afkrydset kilde i kildeupload. Hvis brugeren spørger, om du kan læse kilden, så svar ud fra uddragene: Ja, jeg kan se kilden [dokumentnavn] i kildeupload. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre uddraget selv er det lovdefinerede dokument. Sagens titel er kun en overskrift.`
       : "Der er ikke afkrydset en kilde i kildeupload. Nævn ikke et manglende dokument, medmindre brugeren spørger til kilderne i kildeupload.";
@@ -283,8 +296,8 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     // Hent retskilder via semantisk vektorsøgning i Supabase.
     // En besked, der beder om at vente, er ikke et spørgsmål og søger ikke.
     const waiting = waitsForUser(message);
-    const aboutSources = research.overview;
-    const onlyLatestUploads = research.skipLegal;
+    const aboutSources = searched.overview;
+    const onlyLatestUploads = !searched.folders;
     const modelSignal = () => AbortSignal.any([req.signal, AbortSignal.timeout(MODEL_WAIT_MS)]);
     const foundSources = waiting || aboutSources || onlyLatestUploads
       ? { sources: [], omitted: [] }
@@ -302,7 +315,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
             question: message,
             caseId: typeof caseId === "string" ? caseId : "",
             files: filesForAnswer,
-            overview: research.overview,
+            overview: searched.overview,
           })
         ).slice(0, 12);
     if (req.signal.aborted) return new Response(null, { status: 499 });
@@ -518,7 +531,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
         const cited = renumberCitations(aboutSources ? markFileCitations(guarded, sources) : guarded, sources);
 
         return NextResponse.json({
-          text: presentReply(message, cited.text, themes, coverageNames),
+          text: presentReply(message, cited.text, themes, coverageNames, searched),
           sources: cited.sources,
           omittedSources,
           modelUsed: usedModel,
@@ -572,7 +585,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
         const cited = renumberCitations(aboutSources ? markFileCitations(guarded, sources) : guarded, sources);
 
         return NextResponse.json({
-          text: presentReply(message, cited.text, themes, coverageNames),
+          text: presentReply(message, cited.text, themes, coverageNames, searched),
           sources: cited.sources,
           omittedSources,
           modelUsed: "GPT-4o",
@@ -612,7 +625,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
 
     return NextResponse.json({
       ...dynamicResponse,
-      text: presentReply(message, cited.text, themes, coverageNames),
+      text: presentReply(message, cited.text, themes, coverageNames, searched),
       sources: cited.sources,
       omittedSources,
       modelUsed: "",
