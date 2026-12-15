@@ -3,6 +3,7 @@ import { getSessionUser } from "@/lib/session";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { RetrievedSource } from "@/lib/vectorSearch";
 import { asksAboutUploads, chunksFromPages, nameOverlap, overviewChunks, searchChunksFromPages, selectUploadChunks, type UploadChunk } from "@/lib/uploadChunks";
+import { describesLatestUploads } from "@/lib/uploadList";
 import OpenAI from "openai";
 
 const CASE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -178,7 +179,7 @@ export async function caseActSources(input: {
 }): Promise<RetrievedSource[]> {
   const files = input.files.filter((file) => file.id && file.name).slice(0, CASE_FILE_CAP);
   if (!files.length) return [];
-  if (asksAboutUploads(input.question)) {
+  if (asksAboutUploads(input.question) || describesLatestUploads(input.question) !== null) {
     const groups = files.map((file) => overviewChunks(searchChunksFromPages(file.id, file.name, file.pages)));
     const depth = groups.reduce((max, group) => Math.max(max, group.length), 0);
     const picked: RetrievedSource[] = [];

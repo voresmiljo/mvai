@@ -7,7 +7,7 @@ import type { DocumentPage } from "@/lib/documentText";
 import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
 import { archiveAnswer, waitsForUser, withSearchCoverage } from "@/lib/sourceInquiry";
 import { asksAboutUploads } from "@/lib/uploadChunks";
-import { uploadListAnswer } from "@/lib/uploadList";
+import { describesLatestUploads, latestUploadCount, newestUploadNames, uploadListAnswer } from "@/lib/uploadList";
 import { asksToCreateOutput, resumeText } from "@/lib/outputSave";
 import { THEME_FOLDERS } from "@/lib/themeFolders";
 import { searchSupabaseLegalSources } from "@/lib/vectorSearch";
@@ -254,6 +254,12 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     ];
     const uploadNames = uploadFiles.map((file) => file.name);
     const listedNames = namedUploads ?? uploadNames;
+    const latestCount = latestUploadCount(message);
+    const focusNames = latestCount ? newestUploadNames(listedNames, latestCount) : [];
+    const filesForAnswer = latestCount
+      ? uploadFiles.filter((file) => focusNames.includes(file.name))
+      : uploadFiles;
+    const coverageNames = latestCount ? focusNames : uploadNames;
     const listed = uploadListAnswer(message, listedNames);
     if (listed) {
       return NextResponse.json({
@@ -263,7 +269,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
         isLiveLLM: false,
       });
     }
-    const uploadLabels = uploadFiles.map((file, index) => (index === 0 && primaryFile ? `${file.name} (primær)` : file.name));
+    const uploadLabels = filesForAnswer.map((file, index) => (index === 0 && primaryFile && file.name === primaryFile.name ? `${file.name} (primær)` : file.name));
     const fileContext = uploadLabels.length
       ? `Afkrydsede kilder i kildeupload: ${uploadLabels.join(", ")}.\nUddragene står i kildelisten som KILDEUPLOAD med dokumentnavn og sidetal. Brug uddraget fra den fil, spørgsmålet gælder. En anden afkrydset fil må ikke træde i stedet. Henvis med kildens nummer. Nævn et sidetal kun når afsnittet har et. Sig aldrig, at du ikke kan læse en afkrydset kilde i kildeupload. Hvis brugeren spørger, om du kan læse kilden, så svar ud fra uddragene: Ja, jeg kan se kilden [dokumentnavn] i kildeupload. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre uddraget selv er det lovdefinerede dokument. Sagens titel er kun en overskrift.`
       : "Der er ikke afkrydset en kilde i kildeupload. Nævn ikke et manglende dokument, medmindre brugeren spørger til kilderne i kildeupload.";
@@ -277,9 +283,10 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     // Hent retskilder via semantisk vektorsøgning i Supabase.
     // En besked, der beder om at vente, er ikke et spørgsmål og søger ikke.
     const waiting = waitsForUser(message);
-    const aboutSources = asksAboutUploads(message);
+    const aboutSources = asksAboutUploads(message) || describesLatestUploads(message) !== null;
+    const onlyLatestUploads = latestCount !== null;
     const modelSignal = () => AbortSignal.any([req.signal, AbortSignal.timeout(MODEL_WAIT_MS)]);
-    const foundSources = waiting || aboutSources
+    const foundSources = waiting || aboutSources || onlyLatestUploads
       ? { sources: [], omitted: [] }
       : await searchSupabaseLegalSources(message, scope, themes, req.signal);
     const retrievedSources = foundSources.sources.slice(0, 5);
@@ -294,7 +301,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
           await caseActSources({
             question: message,
             caseId: typeof caseId === "string" ? caseId : "",
-            files: uploadFiles,
+            files: filesForAnswer,
           })
         ).slice(0, 12);
     if (req.signal.aborted) return new Response(null, { status: 499 });
@@ -456,7 +463,7 @@ STRUKTUR:
 ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under Overblik." : "Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder."} Følg Kritisk kollega: intet udkast, ingen handlingsplan og ingen indledende ros. Et direkte spørgsmål i indsat korrespondance skal analyseres. Kategori B besvares kun med de to afsnit under Todelstype. Når brugeren selv oplyser en rolle, en organisation eller en person, og ikke stiller et retligt spørgsmål, så følg Samtalehukommelse: kun bekræftelsen, uden opfølgende spørgsmål, og brug ikke afklaringssætningen. En kort eller uspecificeret henvendelse, som ikke er besvaret i kildeupload eller samtalen, er kategori A, følger afsnittet Afklarende dialog og får ingen eksempler. Hvis kilderne ikke rækker, så begynd med sætningen under Kildeutilstrækkelighed. Usikkerhedsafsnit kun efter punkt 3. En risiko skrives ind i brødteksten, aldrig som egen overskrift. Nummererede lister bruger 1., 2., 3. Afslut kontant, uden høflighedsfrase.`;
 
     const modelPrompt = aboutSources
-      ? `Du beskriver de kilder, brugeren har lagt under fanen Kildeupload. Skriv kort på dansk. For hver kilde: filnavnet som overskrift, derefter hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til. For en dom skal rettens resultat med. Det står ofte i uddraget lige før den sidste korte linje. Stop ikke ved dato og parter. Brug kun uddraget. Sæt kildens nummer på hver sætning. Sig kildeupload, ikke sagsakt. Gæt ikke indholdet ud fra filnavnet. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag.\n\nKILDEUPLOAD:\n${fileContext}\n\nUDDRAG:\n${sourcesContext}`
+      ? `Du beskriver de kilder, brugeren har lagt under fanen Kildeupload. Skriv kort på dansk. Skriv om hver kilde i listen. Spring ingen over. For hver kilde: filnavnet som overskrift, derefter hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til. For en dom skal rettens resultat med. Det står ofte i uddraget lige før den sidste korte linje. Stop ikke ved dato og parter. Brug kun uddraget. Sæt kildens nummer på hver sætning. Sig kildeupload, ikke sagsakt. Gæt ikke indholdet ud fra filnavnet. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag.\n\nKILDEUPLOAD:\n${fileContext}\n\nUDDRAG:\n${sourcesContext}`
       : systemPrompt;
 
     // 1. STANDARDMODEL: Claude Sonnet / Anthropic (hvis ANTHROPIC_API_KEY er konfigureret)
@@ -509,7 +516,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
         const cited = renumberCitations(aboutSources ? markFileCitations(guarded, sources) : guarded, sources);
 
         return NextResponse.json({
-          text: presentReply(message, cited.text, themes, uploadNames),
+          text: presentReply(message, cited.text, themes, coverageNames),
           sources: cited.sources,
           omittedSources,
           modelUsed: usedModel,
@@ -563,7 +570,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
         const cited = renumberCitations(aboutSources ? markFileCitations(guarded, sources) : guarded, sources);
 
         return NextResponse.json({
-          text: presentReply(message, cited.text, themes, uploadNames),
+          text: presentReply(message, cited.text, themes, coverageNames),
           sources: cited.sources,
           omittedSources,
           modelUsed: "GPT-4o",
@@ -603,7 +610,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
 
     return NextResponse.json({
       ...dynamicResponse,
-      text: presentReply(message, cited.text, themes, uploadNames),
+      text: presentReply(message, cited.text, themes, coverageNames),
       sources: cited.sources,
       omittedSources,
       modelUsed: "",

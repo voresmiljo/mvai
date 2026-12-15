@@ -35,6 +35,92 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} og ${names[names.length - 1]}`;
 }
 
+const RECENT_FILLER = new Set([
+  "netop",
+  "lige",
+  "senest",
+  "seneste",
+  "nyeste",
+  "nye",
+  "dokument",
+  "dokumenter",
+  "dokumentet",
+  "dokumenterne",
+  "fil",
+  "filer",
+  "filen",
+  "filerne",
+  "kilde",
+  "kilder",
+  "kilden",
+  "kilderne",
+  "kildeupload",
+  "lagt",
+  "disse",
+  "denne",
+  "dette",
+  "hvilke",
+  "hvilken",
+  "mine",
+  "beskriv",
+  "beskrive",
+  "omhandler",
+  "handler",
+  "overblik",
+  "indholdet",
+  "gennemga",
+  "gennemgaa",
+  "fortael",
+  "vis",
+  "viser",
+]);
+
+function foldedWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/æ/g, "ae")
+    .replace(/ø/g, "oe")
+    .replace(/å/g, "aa")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word.length >= 4);
+}
+
+function isRecentFiller(word: string): boolean {
+  return RECENT_FILLER.has(word) || /^upl[oa]+d/.test(word) || word in WORD_COUNT;
+}
+
+const COUNT_NEAR_UPLOAD =
+  /\b(\d{1,2}|én|en|et|to|tre|fire|fem|seks|syv|otte|ni|ti)\b.{0,48}(?:upl[oa]+d\w*|lagt op)|(?:upl[oa]+d\w*|lagt op).{0,48}\b(\d{1,2}|én|en|et|to|tre|fire|fem|seks|syv|otte|ni|ti)\b/i;
+
+export function latestUploadCount(message: string): number | null {
+  const text = message.replace(/\s+/g, " ").trim();
+  if (!text || text.length > 220) return null;
+  if (asksForUploadedFiles(text)) return null;
+  if (!/(?:upl[oa]+d\w*|lagt op)/i.test(text)) return null;
+  const match = text.match(COUNT_NEAR_UPLOAD);
+  if (match) {
+    const raw = (match[1] || match[2] || "").toLowerCase();
+    const key = raw === "én" ? "en" : raw;
+    const value = WORD_COUNT[key] ?? Number(key);
+    if (!Number.isInteger(value) || value < 1 || value > 24) return null;
+    return value;
+  }
+  if (/\b(?:den|det)\b/i.test(text)) return 1;
+  return null;
+}
+
+export function describesLatestUploads(message: string): number | null {
+  const count = latestUploadCount(message);
+  if (!count) return null;
+  const text = message.replace(/\s+/g, " ").trim();
+  const topic = foldedWords(text).filter((word) => !isRecentFiller(word));
+  return topic.length ? null : count;
+}
+
+export function newestUploadNames(names: string[], count: number): string[] {
+  return names.map((name) => name.trim()).filter(Boolean).slice(-count);
+}
+
 export function asksForUploadedFiles(message: string): boolean {
   const text = message.replace(/\s+/g, " ").trim();
   if (!text || text.length > 500) return false;

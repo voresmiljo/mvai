@@ -12,6 +12,7 @@ import { personalDataFound, personalDataLabel, scanPersonalData } from "@/lib/pe
 import { isPlaceholderTitle } from "@/lib/caseTitles";
 import { downloadNote } from "@/lib/noteDownload";
 import { asksToCreateOutput, createdOutputTitle, isOutputSaveOnly, outputDraft, resumeText } from "@/lib/outputSave";
+import { describesLatestUploads, latestUploadCount, newestUploadNames } from "@/lib/uploadList";
 import { asksAboutUploads, pagesForOverview, textForOverview } from "@/lib/uploadChunks";
 import { sourceFileTitle } from "@/lib/sourceSummary";
 import { buildQuestion } from "@/lib/promptSupport";
@@ -826,7 +827,15 @@ export function CaseWorkspace({
 
     if (!stillGoing() || saveOnly) return;
 
-    const overview = asksAboutUploads(userText);
+    const latestCount = latestUploadCount(userText);
+    const overview = asksAboutUploads(userText) || describesLatestUploads(userText) !== null;
+    const uploadOrder = [
+      ...(filesRef.current.primary ? [filesRef.current.primary.name] : []),
+      ...filesRef.current.secondary.map((file) => file.name),
+    ];
+    const focusNames = latestCount ? new Set(newestUploadNames(uploadOrder, latestCount)) : null;
+    const keepFile = (file: { name: string; included: boolean; personalData?: string }) =>
+      file.included && !file.personalData && (!focusNames || focusNames.has(file.name));
     const filePayload = (file: { id: string; text?: string }) => {
       const pages = filePagesRef.current.get(file.id) || [];
       const text = fileTextRef.current.get(file.id) || file.text || "";
@@ -847,7 +856,7 @@ export function CaseWorkspace({
           caseId: activeCaseIdRef.current,
           caseTitle: savedTitle.current,
           caseNumber: caseNumberRef.current,
-          primaryFile: filesRef.current.primary?.included && !filesRef.current.primary.personalData
+          primaryFile: filesRef.current.primary && keepFile(filesRef.current.primary)
             ? {
                 id: filesRef.current.primary.id,
                 name: filesRef.current.primary.name,
@@ -855,7 +864,7 @@ export function CaseWorkspace({
               }
             : null,
           supplementaryFiles: filesRef.current.secondary
-            .filter((file) => file.included && !file.personalData)
+            .filter((file) => keepFile(file))
             .map((file) => ({
               id: file.id,
               name: file.name,
