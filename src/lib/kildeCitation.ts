@@ -31,9 +31,9 @@ export function chunkPlace(source: { id?: string; lawSection?: string; citation?
   if (section && !/uden sidetal/i.test(section)) return `${section}.`;
   if (part > 0) {
     const from = (part * CHUNK).toLocaleString("da-DK");
-    return `Intet sidetal. Chunkens start ligger omkring tegn ${from}. Søg på de første ord, når kilden er hentet.`;
+    return `Ikke sidetal. Teksten herunder begynder cirka ${from} tegn inde i filen. Søg efter de første ord i den hentede fil.`;
   }
-  return "Intet sidetal. Søg på de første ord i chunken, når kilden er hentet.";
+  return "Ikke sidetal. Søg i den hentede fil efter de første ord i teksten herunder.";
 }
 
 export function citeChunkLists(text: string, sourceCount: number): string {
