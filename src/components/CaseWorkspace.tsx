@@ -5,7 +5,8 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { AnswerBody } from "@/components/AnswerBody";
-import { deleteCaseFile, loadCaseFile, saveCaseFile } from "@/lib/caseFileStore";
+import { deleteCaseFile, loadCaseFile, loadCaseText, saveCaseFile, saveCaseText } from "@/lib/caseFileStore";
+import { readPdfPages } from "@/lib/pdfText";
 import { ANSWER_FAULTS, type AnswerFault } from "@/lib/answerFeedback";
 import { prepareRoomSave, rememberedPersonalDataFile, type CaseRoom } from "@/lib/caseRoom";
 import { personalDataFound, personalDataLabel, scanPersonalData } from "@/lib/personalDataScan";
@@ -317,13 +318,27 @@ function uploadPagesFrom(value: unknown): UploadPage[] {
   return pages;
 }
 
+function isPdfFile(file: File): boolean {
+  return file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+}
+
 async function readDocument(file: File): Promise<{ text: string; pages: UploadPage[] }> {
+  if (isPdfFile(file)) {
+    try {
+      const pages = await readPdfPages(new Uint8Array(await file.arrayBuffer()));
+      const text = pages.map((page) => page.text).join("\n\n").slice(0, 40000);
+      if (pages.length) return { text, pages };
+    } catch {
+      return { text: "", pages: [] };
+    }
+    return { text: "", pages: [] };
+  }
   const body = new FormData();
   body.append("file", file);
   const res = await fetch("/api/read-document", {
     method: "POST",
     body,
-    signal: AbortSignal.timeout(65_000),
+    signal: AbortSignal.timeout(20_000),
   });
   const data = await res.json().catch(() => ({}));
   const text = typeof data.text === "string" ? data.text : "";
@@ -1034,6 +1049,7 @@ export function CaseWorkspace({
     if (existing) return existing;
     const task = readDocument(file)
       .then(({ text, pages }) => {
+        if (text.trim() || pages.length) void saveCaseText(id, { text, pages }).catch(() => undefined);
         const stored =
           (filesRef.current.primary?.id === id ? filesRef.current.primary : null) ||
           filesRef.current.secondary.find((item) => item.id === id);
@@ -1077,21 +1093,31 @@ export function CaseWorkspace({
   const documentIsReady = (id: string) =>
     (filePagesRef.current.get(id) || []).length > 0 || Boolean((fileTextRef.current.get(id) || "").trim());
 
+  const keepStoredText = (id: string, stored: { text: string; pages: UploadPage[] }) => {
+    fileTextRef.current.set(id, stored.text);
+    filePagesRef.current.set(id, stored.pages);
+    setFileEpoch((epoch) => epoch + 1);
+  };
+
   const ensureDocumentRead = (id: string): Promise<void> => {
     if (documentIsReady(id)) return Promise.resolve();
     const existing = pendingReads.current.get(id);
     if (existing) return existing;
-    const cached = fileBytesRef.current.get(id);
     const publish = () => setFileEpoch((epoch) => epoch + 1);
-    if (cached) return rememberDocumentText(id, cached, publish, false);
     let task: Promise<void> = Promise.resolve();
-    task = loadCaseFile(id)
-      .then(async (file) => {
-        if (!file || documentIsReady(id)) return;
-        fileBytesRef.current.set(id, file);
-        if (pendingReads.current.get(id) === task) pendingReads.current.delete(id);
-        await rememberDocumentText(id, file, publish, false);
-      })
+    task = (async () => {
+      const stored = await loadCaseText(id).catch(() => null);
+      if (stored && (stored.pages.length || stored.text.trim())) {
+        keepStoredText(id, stored);
+        return;
+      }
+      if (documentIsReady(id)) return;
+      const file = fileBytesRef.current.get(id) || (await loadCaseFile(id));
+      if (!file || documentIsReady(id)) return;
+      fileBytesRef.current.set(id, file);
+      if (pendingReads.current.get(id) === task) pendingReads.current.delete(id);
+      await rememberDocumentText(id, file, publish, false);
+    })()
       .catch(() => undefined)
       .finally(() => {
         if (pendingReads.current.get(id) === task) pendingReads.current.delete(id);
@@ -1168,6 +1194,14 @@ export function CaseWorkspace({
       ...boot.secondary,
     ];
     for (const item of known) {
+      void loadCaseText(item.id).then((stored) => {
+        if (cancel || !stored || documentIsReady(item.id)) return;
+        if (item.personalData && !item.personalDataAccepted) {
+          heldUploads.current.set(item.id, { text: stored.text, pages: stored.pages, fileName: item.name });
+          return;
+        }
+        keepStoredText(item.id, stored);
+      });
       if (documentIsReady(item.id) || fileBytesRef.current.has(item.id)) continue;
       void loadCaseFile(item.id).then((file) => {
         if (cancel || !file || fileBytesRef.current.has(item.id)) return;
