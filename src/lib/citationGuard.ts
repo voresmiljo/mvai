@@ -207,7 +207,7 @@ function titleStem(title: string): string {
 }
 
 const BORROWED_MARK = /\[\d{1,2}\]|\(\s*\d{1,2}\s*\)/g;
-const SENTENCE_NUMBER = /(?<!§\s*)(?<!nr\.\s*)(?<!stk\.\s*)(?<!s\.\s*)(?<!side\s*)(?<![\d.])\d{1,2}\.(?=\s+[A-ZÆØÅ])/g;
+const SENTENCE_NUMBER = /(?<!§\s*)(?<!nr\.\s*)(?<!stk\.\s*)(?<!s\.\s*)(?<!side\s*)(?<![\d.])\d{1,2}\.(?=\s+[A-ZÆØÅ])(?![^.]*\.(?:pdf|docx|doc|odt|txt|rtf)\b)/gi;
 const TRAILING_NUMBER = /(?<!§\s*)(?<!nr\.\s*)(?<!stk\.\s*)(?<!s\.\s*)(?<!side\s*)\s+\d{1,2}\.?\s*$/;
 
 function stripBorrowedNumbers(line: string): string {

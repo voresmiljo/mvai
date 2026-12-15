@@ -225,13 +225,25 @@ export function localUploadScope(message: string, names: string[]): LocalUploadS
   };
 }
 
+const ABOUT_THE_TEXT = /(?:omhandler|handler om|hvad siger|beskriv|gennemg|overblik|indhold|relat)/i;
+const UPLOADED = /(?:upl[oa]+d\w*|lagt op|l[æa]gge op|kildeupload)/i;
+
+// Navnet på det, der er lagt op. Et spørgsmål om teksten i kilden er ikke med.
 export function asksForUploadedFiles(message: string): boolean {
   const text = message.replace(/\s+/g, " ").trim();
-  if (!text || text.length > 500) return false;
-  if (!/(?:upl[oa]+d\w*|lagt op|kildeupload)/i.test(text)) return false;
-  return /(?:hvilke|hvilken)\s+(?:(?:\d{1,2}|en|et|to|tre|fire|fem|seks|syv|otte|ni|ti|seneste)\s+)?(?:dokument|fil|kilde)/i.test(
-    text
-  );
+  if (!text || text.length > 500 || ABOUT_THE_TEXT.test(text)) return false;
+  const namesAFile = /(?:hvilke[nt]?|hvilken)\s+(?:(?:\d{1,2}|en|et|to|tre|fire|fem|seks|syv|otte|ni|ti|seneste|nyeste|sidste)\s+)?(?:dokument|fil|kilde|bilag)/i.test(text);
+  const namesTheUpload = UPLOADED.test(text) && /\b(?:hvad|hvilket|hvilken|hvilke|hedder)\b/i.test(text);
+  const namesTheLatest = /\b(?:det|den)\s+(?:nye|seneste|nyeste|sidste)\s+(?:dokument|fil|kilde|bilag)\b/i.test(text);
+  return namesAFile || namesTheUpload || namesTheLatest;
+}
+
+function wantsTheNewestFile(text: string): boolean {
+  if (/\bhvilke\b/i.test(text)) return false;
+  if (/\b(?:hvilket|hvilken)\b/i.test(text)) return true;
+  if (/\bhvad hedder\b/i.test(text)) return true;
+  if (/\b(?:det|den)\s+(?:nye|seneste|nyeste|sidste)\b/i.test(text)) return true;
+  return /\b(?:nu|lige|netop)\b/i.test(text);
 }
 
 // Kun de kilder, spørgsmålet skal læse. En opremsning læser ingen fil.
@@ -249,8 +261,9 @@ export function uploadListAnswer(message: string, names: string[]): string | nul
   if (!asksForUploadedFiles(message)) return null;
   const text = message.replace(/\s+/g, " ").trim();
   const files = names.map((name) => name.trim()).filter(Boolean).slice(0, 24);
-  const count = requestedCount(text);
-  const newest = /senest/i.test(text);
+  const oneNow = wantsTheNewestFile(text);
+  const newest = /senest|nyest|sidste/i.test(text) || oneNow;
+  const count = requestedCount(text) ?? (oneNow ? 1 : null);
   if (files.length === 0) return "Der er ingen kilder i kildeupload.";
   if (count && files.length < count) {
     if (files.length === 1) return `Der er kun én kilde i kildeupload: ${files[0]}.`;
@@ -259,6 +272,7 @@ export function uploadListAnswer(message: string, names: string[]): string | nul
   const picked = !count ? files : newest ? files.slice(-count) : files.slice(0, count);
   const shown = newest ? [...picked].reverse() : picked;
   if (shown.length === 1) {
+    if (/\b(?:nu|lige|netop)\b/i.test(text)) return `Du har lagt ${shown[0]} op i kildeupload.`;
     return newest ? `Den seneste kilde i kildeupload er ${shown[0]}.` : `Kilden i kildeupload er ${shown[0]}.`;
   }
   if (newest && count) return `De ${countWord(shown.length)} seneste kilder i kildeupload er ${joinNames(shown)}.`;
