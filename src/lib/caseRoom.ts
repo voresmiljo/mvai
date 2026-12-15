@@ -126,6 +126,26 @@ function keptMessage(stored: StoredMessage, incoming: StoredMessage): StoredMess
   };
 }
 
+// Gemningen har skåret de ældste beskeder fra. De skal blive i sagen.
+export function keepsEarlierMessages(stored: StoredMessage[], incoming: StoredMessage[]): boolean {
+  if (!stored.length || incoming.length >= stored.length) return false;
+  const incomingIds = new Set(incoming.map((item) => item.id));
+  let start = 0;
+  while (start < stored.length && !incomingIds.has(stored[start].id)) start++;
+  if (start === 0) return false;
+  let at = 0;
+  for (let index = start; index < stored.length; index++) {
+    const id = stored[index].id;
+    while (at < incoming.length && incoming[at].id !== id) {
+      if (stored.some((item) => item.id === incoming[at].id)) return false;
+      at++;
+    }
+    if (at >= incoming.length) return false;
+    at++;
+  }
+  return true;
+}
+
 // Samme besked beholdes. En kortere udgave erstatter ikke svaret, og en ny besked lægges til.
 export function mergeRoomMessages(stored: StoredMessage[], incoming: StoredMessage[]): StoredMessage[] {
   const storedIds = new Set(stored.map((item) => item.id));
@@ -183,7 +203,7 @@ function note(value: unknown): StoredNote | null {
 }
 
 const ROOM_LIMIT = 350000;
-export const ROOM_SAVE_LIMIT = 60000;
+export const ROOM_SAVE_LIMIT = 340000;
 
 function documentWithoutText(file: StoredDocument): StoredDocument {
   return {
@@ -213,6 +233,10 @@ function shrinkRoom(room: CaseRoom, messages: number, messageText: number, noteT
 export function caseRoomPayload(room: CaseRoom, max = ROOM_LIMIT): string {
   const candidates = [
     room,
+    shrinkRoom(room, 160, 8000, 8000, true),
+    shrinkRoom(room, 160, 8000, 4000, false),
+    shrinkRoom(room, 160, 1500, 1000, false),
+    shrinkRoom(room, 80, 4000, 2000, false),
     shrinkRoom(room, 40, 8000, 8000, true),
     shrinkRoom(room, 12, 2000, 4000, false),
     shrinkRoom(room, 6, 800, 2000, false),
@@ -243,7 +267,7 @@ export function sanitizeCaseRoom(value: unknown): CaseRoom | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
   const messages = Array.isArray(row.messages)
-    ? row.messages.map(message).filter((item): item is StoredMessage => item !== null).slice(-40)
+    ? row.messages.map(message).filter((item): item is StoredMessage => item !== null).slice(-160)
     : [];
   if (!messages.length) return null;
   return {

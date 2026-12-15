@@ -1,4 +1,4 @@
-import { caseRoomPayload, mergeRoomMessages, parseCaseRoom, sanitizeCaseRoom, type CaseRoom } from "@/lib/caseRoom";
+import { caseRoomPayload, keepsEarlierMessages, mergeRoomMessages, parseCaseRoom, sanitizeCaseRoom, type CaseRoom } from "@/lib/caseRoom";
 import { isPlaceholderTitle, normalizeCaseTitle, topicFromQuestion, uniqueCaseTitle } from "@/lib/caseTitles";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getSessionUser } from "@/lib/session";
@@ -207,14 +207,15 @@ export async function saveOwnCaseRoom(
     .maybeSingle();
   const previous = parseCaseRoom((current as { preview_summary?: string | null } | null)?.preview_summary);
   const inSync = previous?.savedAt == null || baseSavedAt === previous.savedAt;
-  if (previous && keepMessages) {
+  const keepEarlier = previous ? keepsEarlierMessages(previous.messages, clean.messages) : false;
+  if (previous && (keepMessages || keepEarlier || !inSync)) {
     clean.messages = mergeRoomMessages(previous.messages, clean.messages);
+  }
+  if (previous && keepMessages) {
     clean.primaryFile = previous.primaryFile;
     clean.supplementaryFiles = previous.supplementaryFiles;
     clean.notes = previous.notes;
     clean.uploadConsentAt = clean.uploadConsentAt || previous.uploadConsentAt;
-  } else if (previous && !inSync) {
-    clean.messages = mergeRoomMessages(previous.messages, clean.messages);
   }
   const addsMessage = previous
     ? clean.messages.some((item) => !previous.messages.some((stored) => stored.id === item.id))
