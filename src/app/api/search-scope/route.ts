@@ -26,7 +26,7 @@ sources er de filnavne, spørgsmålet udpeger, også de seneste. Ellers "all" bl
 
 folders true og sources "all" bruges, når spørgsmålet også beder om sagen, retten, loven, de øvrige kilder eller sammenhængen med det andet materiale.
 
-Listen står med den ældste kilde først og den nyeste sidst. Er du i tvivl, om spørgsmålet også gælder sagen eller retten, så vælg "all" og folders true.`;
+Listen står med den ældste upload først og den nyeste sidst. At en kilde er primær, gør den ikke nyere. Er du i tvivl, om spørgsmålet også gælder sagen eller retten, så vælg "all" og folders true.`;
 
 function folderNames(ids: unknown): string[] {
   if (!Array.isArray(ids)) return ["Grundmappe"];

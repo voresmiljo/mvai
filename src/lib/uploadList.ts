@@ -178,6 +178,20 @@ export function newestUploadNames(names: string[], count: number): string[] {
   return names.map((name) => name.trim()).filter(Boolean).slice(-count);
 }
 
+export function uploadStamp(id: string): number {
+  const match = id.match(/(\d{10,})/);
+  return match ? Number(match[1]) : 0;
+}
+
+// Ældste først. Tidspunktet ligger i id. Den primære kilde står ikke først af den grund.
+export function chronologicalNames(files: { id: string; name: string }[]): string[] {
+  return files
+    .map((file, index) => ({ name: file.name.trim(), index, stamp: uploadStamp(file.id) }))
+    .filter((file) => file.name)
+    .sort((left, right) => left.stamp - right.stamp || left.index - right.index)
+    .map((file) => file.name);
+}
+
 export type LocalUploadScope = {
   names: string[] | null;
   folders: false;

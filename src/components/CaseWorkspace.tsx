@@ -14,7 +14,7 @@ import { downloadNote } from "@/lib/noteDownload";
 import { asksToCreateOutput, createdOutputTitle, isOutputSaveOnly, outputDraft, resumeText } from "@/lib/outputSave";
 import { modelDialogue } from "@/lib/chatTurns";
 import { LATE_ANSWER } from "@/lib/functionDuration";
-import { localUploadScope, uploadListAnswer } from "@/lib/uploadList";
+import { chronologicalNames, localUploadScope, uploadListAnswer } from "@/lib/uploadList";
 import type { SearchScope } from "@/lib/searchScope";
 import { pagesForOverview, pagesForQuestion, textForOverview, textForQuestion } from "@/lib/uploadChunks";
 import { chunkPlace } from "@/lib/kildeCitation";
@@ -831,10 +831,11 @@ export function CaseWorkspace({
 
     if (!stillGoing() || saveOnly) return;
 
-    const uploadOrder = [
-      ...(filesRef.current.primary ? [filesRef.current.primary.name] : []),
-      ...filesRef.current.secondary.map((file) => file.name),
-    ];
+    const uploadOrder = chronologicalNames(
+      [filesRef.current.primary, ...filesRef.current.secondary].filter(
+        (file): file is NonNullable<typeof file> => Boolean(file && file.included && !file.personalData)
+      )
+    );
     const wide: SearchScope = { names: null, folders: true, overview: false };
     const known = uploadListAnswer(userText, uploadOrder) ? null : localUploadScope(userText, uploadOrder);
     let scope: SearchScope = known ?? wide;
@@ -905,10 +906,7 @@ export function CaseWorkspace({
               ...filePayload(file),
             }))
             .filter((file) => file.text || file.pages.length),
-          uploads: [
-            ...(filesRef.current.primary ? [filesRef.current.primary.name] : []),
-            ...filesRef.current.secondary.map((file) => file.name),
-          ],
+          uploads: uploadOrder,
           search: { folders: scope.folders, overview: scope.overview },
           history: overview ? [] : modelDialogue(messages),
           output: overview
