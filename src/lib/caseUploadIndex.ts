@@ -70,24 +70,25 @@ export async function replaceCaseUploadChunks(input: {
   if (!chunks.length) return { indexed: 0 };
 
   const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) return { error: "Indlejring mangler." };
-  let vectors: number[][] = [];
-  try {
-    const openai = new OpenAI({ apiKey, timeout: 60_000 });
-    for (let start = 0; start < chunks.length; start += 32) {
-      const batch = chunks.slice(start, start + 32);
-      const embedded = await openai.embeddings.create({
-        model: "text-embedding-3-small",
-        input: batch.map(embedInput),
-      });
-      const ordered = [...embedded.data].sort((left, right) => left.index - right.index);
-      vectors.push(...ordered.map((item) => item.embedding));
+  let vectors: (number[] | null)[] = chunks.map(() => null);
+  if (apiKey) {
+    try {
+      const openai = new OpenAI({ apiKey, timeout: 60_000 });
+      const embeddedVectors: number[][] = [];
+      for (let start = 0; start < chunks.length; start += 32) {
+        const batch = chunks.slice(start, start + 32);
+        const embedded = await openai.embeddings.create({
+          model: "text-embedding-3-small",
+          input: batch.map(embedInput),
+        });
+        const ordered = [...embedded.data].sort((left, right) => left.index - right.index);
+        embeddedVectors.push(...ordered.map((item) => item.embedding));
+      }
+      if (embeddedVectors.length === chunks.length) vectors = embeddedVectors;
+    } catch (err) {
+      console.warn("Sagsakt kunne ikke indlejres:", err);
     }
-  } catch (err) {
-    console.warn("Sagsakt kunne ikke indlejres:", err);
-    return { error: "Sagsakten kunne ikke indlejres." };
   }
-  if (vectors.length !== chunks.length) return { error: "Sagsakten kunne ikke indlejres." };
 
   const inserted = await owned.client.from("case_upload_chunks").insert(
     chunks.map((chunk, index) => ({
@@ -172,6 +173,60 @@ function samePassage(left: RetrievedSource, right: RetrievedSource): boolean {
   return left.pdfFileName === right.pdfFileName && left.lawSection === right.lawSection && left.textSnippet === right.textSnippet;
 }
 
+export type StoredUploadChunk = {
+  fileId: string;
+  fileName: string;
+  page: number | null;
+  part: number;
+  content: string;
+};
+
+export function chunksByFile(files: { id: string }[], rows: StoredUploadChunk[]): Map<string, UploadChunk[]> {
+  const grouped = new Map<string, UploadChunk[]>();
+  for (const row of rows) {
+    if (!row.content.trim()) continue;
+    const list = grouped.get(row.fileId) || [];
+    list.push({
+      fileId: row.fileId,
+      fileName: row.fileName,
+      page: row.page,
+      part: row.part,
+      content: row.content,
+    });
+    grouped.set(row.fileId, list);
+  }
+  for (const list of grouped.values()) {
+    list.sort((left, right) => (left.page ?? 0) - (right.page ?? 0) || left.part - right.part);
+  }
+  const byFile = new Map<string, UploadChunk[]>();
+  for (const file of files) byFile.set(file.id, grouped.get(file.id) || []);
+  return byFile;
+}
+
+async function loadStoredChunks(caseId: string, fileIds: string[]): Promise<StoredUploadChunk[]> {
+  const owned = await ownCase(caseId);
+  if (!owned || !fileIds.length) return [];
+  const { data, error } = await owned.client
+    .from("case_upload_chunks")
+    .select("file_id, file_name, page, part, content")
+    .eq("case_id", caseId)
+    .in("file_id", fileIds)
+    .limit(960);
+  if (error || !Array.isArray(data)) {
+    console.warn("Gemte chunks kunne ikke hentes:", error?.message);
+    return [];
+  }
+  return data
+    .map((row: { file_id?: unknown; file_name?: unknown; page?: unknown; part?: unknown; content?: unknown }) => ({
+      fileId: typeof row.file_id === "string" ? row.file_id : "",
+      fileName: typeof row.file_name === "string" ? row.file_name : "",
+      page: typeof row.page === "number" ? row.page : null,
+      part: typeof row.part === "number" ? row.part : 0,
+      content: typeof row.content === "string" ? row.content : "",
+    }))
+    .filter((row) => row.fileId && row.content.trim());
+}
+
 export async function caseActSources(input: {
   question: string;
   caseId: string;
@@ -180,8 +235,12 @@ export async function caseActSources(input: {
 }): Promise<RetrievedSource[]> {
   const files = input.files.filter((file) => file.id && file.name).slice(0, CASE_FILE_CAP);
   if (!files.length) return [];
+  const missing = files.filter((file) => !file.pages.length).map((file) => file.id);
+  const stored = chunksByFile(files, missing.length ? await loadStoredChunks(input.caseId, missing) : []);
+  const fileChunks = (file: CaseUploadFile): UploadChunk[] =>
+    file.pages.length ? searchChunksFromPages(file.id, file.name, file.pages) : stored.get(file.id) || [];
   if (input.overview || asksAboutUploads(input.question) || describesLatestUploads(input.question) !== null) {
-    const groups = files.map((file) => overviewChunks(searchChunksFromPages(file.id, file.name, file.pages)));
+    const groups = files.map((file) => overviewChunks(fileChunks(file)));
     const depth = groups.reduce((max, group) => Math.max(max, group.length), 0);
     const picked: RetrievedSource[] = [];
     for (let slot = 0; slot < depth && picked.length < CASE_SOURCE_CAP; slot += 1) {
@@ -198,7 +257,7 @@ export async function caseActSources(input: {
     .map((file, index) => ({ file, index }))
     .sort((left, right) => nameOverlap(input.question, right.file.name) - nameOverlap(input.question, left.file.name) || right.index - left.index)
     .map((item) => item.file);
-  const local = ordered.flatMap((file) => searchChunksFromPages(file.id, file.name, file.pages));
+  const local = ordered.flatMap((file) => fileChunks(file));
   const fallback = () =>
     selectUploadChunks(input.question, local).map((chunk, index) =>
       uploadChunkSource(chunk, Math.max(40, 80 - index * 10))
@@ -209,8 +268,9 @@ export async function caseActSources(input: {
   const vectorHitsFor = found || [];
   const groups: RetrievedSource[][] = [];
   for (const file of ordered) {
-    const matched = selectUploadChunks(input.question, searchChunksFromPages(file.id, file.name, file.pages), 2, true);
-    const fromText = (matched.length ? matched : overviewChunks(searchChunksFromPages(file.id, file.name, file.pages)).slice(0, 1))
+    const chunks = fileChunks(file);
+    const matched = selectUploadChunks(input.question, chunks, 2, true);
+    const fromText = (matched.length ? matched : overviewChunks(chunks).slice(0, 1))
       .map((chunk) => uploadChunkSource(chunk, matched.length ? 70 : 40));
     const fromVector = vectorHitsFor.filter((source) => belongsToFile(source, file.id)).slice(0, 2);
     const group: RetrievedSource[] = [];
