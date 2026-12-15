@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { caseActSources, type CaseUploadFile } from "@/lib/caseUploadIndex";
+import { modelDialogue } from "@/lib/chatTurns";
 import { guardCitations, markFileCitations } from "@/lib/citationGuard";
 import type { DocumentPage } from "@/lib/documentText";
 import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
@@ -273,12 +274,10 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     const fileContext = uploadLabels.length
       ? `Afkrydsede kilder i kildeupload: ${uploadLabels.join(", ")}.\nUddragene står i kildelisten som KILDEUPLOAD med dokumentnavn og sidetal. Brug uddraget fra den fil, spørgsmålet gælder. En anden afkrydset fil må ikke træde i stedet. Henvis med kildens nummer. Nævn et sidetal kun når afsnittet har et. Sig aldrig, at du ikke kan læse en afkrydset kilde i kildeupload. Hvis brugeren spørger, om du kan læse kilden, så svar ud fra uddragene: Ja, jeg kan se kilden [dokumentnavn] i kildeupload. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre uddraget selv er det lovdefinerede dokument. Sagens titel er kun en overskrift.`
       : "Der er ikke afkrydset en kilde i kildeupload. Nævn ikke et manglende dokument, medmindre brugeren spørger til kilderne i kildeupload.";
-    const dialogue = history
-      .slice(-20)
-      .filter((item) => item && (item.sender === "user" || item.sender === "ai") && typeof item.text === "string" && item.text.trim())
-      .map((item) => `${item.sender === "user" ? "Bruger" : "MVAI"}: ${item.text.trim().slice(0, 2000)}`)
-      .join("\n")
-      .slice(0, 12000);
+    const priorTurns = modelDialogue(history);
+    const dialogue = priorTurns
+      .map((item) => `${item.sender === "user" ? "Bruger" : "MVAI"}: ${item.text}`)
+      .join("\n");
 
     // Hent retskilder via semantisk vektorsøgning i Supabase.
     // En besked, der beder om at vente, er ikke et spørgsmål og søger ikke.
@@ -334,7 +333,8 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
         : item.sourceType === "sagsakt"
           ? "KILDEUPLOAD"
           : "RETSKILDE";
-      return `[${sourceNumber(item)}] ${item.title}\nAfsnit: ${item.lawSection || "Ikke angivet"}\n${kind}\nHenvisning: ${item.citation}\nDato: ${item.date || "Ikke angivet"}\nUddrag:\n"${item.textSnippet}"`;
+      const excerpt = item.textSnippet.trim().slice(0, 1800);
+      return `[${sourceNumber(item)}] ${item.title}\nAfsnit: ${item.lawSection || "Ikke angivet"}\n${kind}\nHenvisning: ${item.citation}\nDato: ${item.date || "Ikke angivet"}\nUddrag:\n"${excerpt}"`;
     };
 
     const sourcesContext = waiting
@@ -471,9 +471,9 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
       try {
         const anthropic = new Anthropic({ apiKey: anthropicApiKey.trim(), timeout: MODEL_WAIT_MS });
 
-        const conversationHistory = history.slice(-20).map((h) => ({
-          role: (h.sender === "user" ? "user" : "assistant") as "user" | "assistant",
-          content: h.text,
+        const conversationHistory = priorTurns.map((turn) => ({
+          role: (turn.sender === "user" ? "user" : "assistant") as "user" | "assistant",
+          content: turn.text,
         }));
 
         const retiredModels = new Set([
@@ -494,7 +494,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
             max_tokens: aboutSources ? 900 : 2500,
             temperature: 0.2,
             system: modelPrompt,
-            output_config: { effort: aboutSources ? "low" : "medium" },
+            output_config: { effort: "low" },
             messages: aboutSources
               ? [{ role: "user", content: message }]
               : [...conversationHistory, { role: "user", content: message }],
@@ -546,9 +546,9 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
           { role: "system", content: modelPrompt },
           ...(aboutSources
             ? []
-            : history.slice(-20).map((h) => ({
-                role: h.sender === "user" ? ("user" as const) : ("assistant" as const),
-                content: h.text,
+            : priorTurns.map((turn) => ({
+                role: turn.sender === "user" ? ("user" as const) : ("assistant" as const),
+                content: turn.text,
               }))),
           { role: "user", content: message },
         ];
