@@ -18,11 +18,15 @@ Udgangspunktet er sources "all" og folders true. Det er alle kilderne på listen
 
 sources må kun være en liste af filnavne fra listen, når spørgsmålet kan besvares ud fra det udsnit alene. At en kilde er nævnt, er ikke nok. Beder spørgsmålet også om en sammenhæng med sagen, de øvrige kilder, retten eller det øvrige materiale, skal sources være "all" og folders true.
 
-folders må kun være false, når spørgsmålet udelukkende handler om de uploadede kilder selv.
+folders må kun være false, når spørgsmålet handler om de uploadede kilder selv: hvad de er, hvad de indeholder, eller hvad de omhandler. Et emne i kilderne, for eksempel flagermus, ændrer ikke det.
 
 overview må kun være true sammen med folders false, og kun når brugeren vil vide, hvad kilderne er.
 
-Listen står med den ældste kilde først og den nyeste sidst. Er du i tvivl, så vælg "all" og folders true.`;
+sources er de filnavne, spørgsmålet udpeger, også de seneste. Ellers "all" blandt de uploadede kilder, når folders er false.
+
+folders true og sources "all" bruges, når spørgsmålet også beder om sagen, retten, loven, de øvrige kilder eller sammenhængen med det andet materiale.
+
+Listen står med den ældste kilde først og den nyeste sidst. Er du i tvivl, om spørgsmålet også gælder sagen eller retten, så vælg "all" og folders true.`;
 
 function folderNames(ids: unknown): string[] {
   if (!Array.isArray(ids)) return ["Grundmappe"];

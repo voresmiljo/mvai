@@ -206,6 +206,8 @@ function titleStem(title: string): string {
   return title.trim().toLowerCase().replace(/\.(pdf|docx|doc|odt|txt|rtf)$/i, "");
 }
 
+const TRAILING_SOURCE_NUMBER = /(?<!§\s*)(?<!nr\.\s*)(?<!stk\.\s*)(?<!s\.\s*)(?<!side\s)(?<=\s)(\d{1,2})\.?(?=\s*$)/i;
+
 export function markFileCitations(text: string, sources: GuardableSource[]): string {
   const titles: { keys: string[]; number: number }[] = [];
   const seen = new Set<string>();
@@ -220,6 +222,11 @@ export function markFileCitations(text: string, sources: GuardableSource[]): str
   });
   if (!titles.length) return text;
 
+  const mentioned = (line: string) => {
+    const plain = line.toLowerCase();
+    return titles.find((item) => item.keys.some((key) => key.length >= 4 && plain.includes(key)));
+  };
+
   let current: number | null = null;
   return text
     .split("\n")
@@ -230,9 +237,14 @@ export function markFileCitations(text: string, sources: GuardableSource[]): str
         current = heading.number;
         return line;
       }
-      if (!line.trim() || current == null || /\[\d{1,2}\]/.test(line)) return line;
-      const stamped = line.replace(/([.!?])(?=\s+[A-ZÆØÅ]|\s*$)/g, ` [${current}]$1`);
-      return stamped === line ? `${line} [${current}]` : stamped;
+      if (!line.trim() || /\[\d{1,2}\]/.test(line)) return line;
+      const named = mentioned(line);
+      const owner = named?.number ?? current;
+      if (owner == null) return line;
+      const linked = line.replace(TRAILING_SOURCE_NUMBER, (full) => `[${owner}]${full.endsWith(".") ? "." : ""}`);
+      if (linked !== line) return linked;
+      const stamped = line.replace(/([.!?])(?=\s+[A-ZÆØÅ]|\s*$)/g, ` [${owner}]$1`);
+      return stamped === line ? `${line} [${owner}]` : stamped;
     })
     .join("\n");
 }

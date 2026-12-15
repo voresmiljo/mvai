@@ -274,7 +274,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     const searched = known ? { folders: false as const, overview: true as const } : decidedSearch(searchRaw);
     const allowed = new Set(known?.names ?? []);
     const filesForAnswer = allowed.size ? uploadFiles.filter((file) => allowed.has(file.name)) : uploadFiles;
-    const coverageNames = uploadNames;
+    const coverageNames = filesForAnswer.map((file) => file.name);
     const listed = uploadListAnswer(message, listedNames);
     if (listed) {
       return NextResponse.json({
@@ -532,7 +532,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
 
         const guarded = guardCitations(colleagueReply(message, responseText), sources);
         const cited = renumberCitations(
-          citeChunkLists(aboutSources ? markFileCitations(guarded, sources) : guarded, sources.length),
+          citeChunkLists(markFileCitations(guarded, sources), sources.length),
           sources
         );
 
@@ -589,7 +589,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
 
         const guarded = guardCitations(colleagueReply(message, responseText), sources);
         const cited = renumberCitations(
-          citeChunkLists(aboutSources ? markFileCitations(guarded, sources) : guarded, sources.length),
+          citeChunkLists(markFileCitations(guarded, sources), sources.length),
           sources
         );
 
@@ -631,7 +631,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
 
     const guarded = guardCitations(colleagueReply(message, `${dynamicResponse.text}${outputNote}`), sources);
     const cited = renumberCitations(
-          citeChunkLists(aboutSources ? markFileCitations(guarded, sources) : guarded, sources.length),
+          citeChunkLists(markFileCitations(guarded, sources), sources.length),
           sources
         );
 
