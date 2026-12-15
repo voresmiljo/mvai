@@ -240,7 +240,7 @@ export async function caseActSources(input: {
   const fileChunks = (file: CaseUploadFile): UploadChunk[] =>
     file.pages.length ? searchChunksFromPages(file.id, file.name, file.pages) : stored.get(file.id) || [];
   if (input.overview || asksAboutUploads(input.question) || describesLatestUploads(input.question) !== null) {
-    const groups = files.map((file) => overviewChunks(fileChunks(file)));
+    const groups = files.map((file) => overviewChunks(fileChunks(file), 2));
     const depth = groups.reduce((max, group) => Math.max(max, group.length), 0);
     const picked: RetrievedSource[] = [];
     for (let slot = 0; slot < depth && picked.length < CASE_SOURCE_CAP; slot += 1) {

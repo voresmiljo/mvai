@@ -14,6 +14,7 @@ import { THEME_FOLDERS } from "@/lib/themeFolders";
 import { searchSupabaseLegalSources } from "@/lib/vectorSearch";
 
 export const maxDuration = 300;
+export const dynamic = "force-dynamic";
 
 export function renumberCitations<T>(text: string, sources: T[]): { text: string; sources: T[] } {
   const order: number[] = [];
@@ -360,7 +361,9 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       : aboutSources && citedMaterial.length === 0
         ? "Der er ikke et læsbart uddrag fra kilderne i kildeupload."
         : aboutSources
-          ? kildeContext(citedMaterial)
+          ? kildeContext(
+              citedMaterial.map((item) => ({ ...item, textSnippet: item.textSnippet.slice(0, 700) }))
+            )
           : citedMaterial.length > 0
             ? citedMaterial.map((item) => formatSource(item)).join("\n\n")
             : "Søgningen i grundmappen og temamapperne fandt ingen chunks.";
@@ -483,7 +486,7 @@ STRUKTUR:
 ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under Overblik." : "Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder."} Følg Kritisk kollega: intet udkast, ingen handlingsplan og ingen indledende ros. Et direkte spørgsmål i indsat korrespondance skal analyseres. Kategori B besvares kun med de to afsnit under Todelstype. Når brugeren selv oplyser en rolle, en organisation eller en person, og ikke stiller et retligt spørgsmål, så følg Samtalehukommelse: kun bekræftelsen, uden opfølgende spørgsmål, og brug ikke afklaringssætningen. En kort eller uspecificeret henvendelse, som ikke er besvaret i kildeupload eller samtalen, er kategori A, følger afsnittet Afklarende dialog og får ingen eksempler. Hvis kilderne ikke rækker, så begynd med sætningen under Kildeutilstrækkelighed. Usikkerhedsafsnit kun efter punkt 3. En risiko skrives ind i brødteksten, aldrig som egen overskrift. Nummererede lister bruger 1., 2., 3. Afslut kontant, uden høflighedsfrase.`;
 
     const modelPrompt = aboutSources
-      ? `Du beskriver de kilder, brugeren har lagt under fanen Kildeupload. Skriv kort på dansk. Skriv om hver kilde i listen. Spring ingen over. For hver kilde: en linje med ### og det fulde filnavn, en tom linje, og derefter ét afsnit om kilden. En tom linje før næste kilde. Afsnittet siger, hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til. For en dom skal rettens resultat med. Det står ofte i uddraget lige før den sidste korte linje. Stop ikke ved dato og parter. Brug kun uddraget. Skriv ikke et tal efter sætningen, og skriv ikke en parentes med et tal. Kilden nævnes med sit fulde filnavn. Sig kildeupload, ikke sagsakt. Gæt ikke indholdet ud fra filnavnet. Nævn ikke en kilde, der ikke står i listen. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag.\n\nKILDEUPLOAD:\n${fileContext}\n\nUDDRAG:\n${sourcesContext}`
+      ? `Du beskriver de kilder i uddragene. Skriv kort på dansk. For hver kilde: en linje med ### og det fulde filnavn, en tom linje, og derefter ét kort afsnit. En tom linje før næste kilde. Afsnittet siger, hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til. For en dom skal rettens resultat med. Brug kun uddraget. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.\n\nUDDRAG:\n${sourcesContext}`
       : systemPrompt;
 
     const finishText = (responseText: string, modelUsed: string, live: boolean) => {
@@ -532,6 +535,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
           };
           let raw = "";
           try {
+            send({ t: "open" });
             for await (const piece of textPieces(source)) {
               raw += piece;
               send({ t: "delta", text: piece });
@@ -593,7 +597,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
         const stream = anthropic.messages.stream(
           {
             model,
-            max_tokens: aboutSources ? 900 : 2500,
+            max_tokens: aboutSources ? 500 : 1600,
             temperature: 0.2,
             system: modelPrompt,
             output_config: { effort: "low" },

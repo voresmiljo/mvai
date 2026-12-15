@@ -949,7 +949,7 @@ export function CaseWorkspace({
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(70_000)]),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]),
         body: JSON.stringify({
           message: userText,
           scope,
@@ -1053,7 +1053,11 @@ export function CaseWorkspace({
         text: timedOut ? LATE_ANSWER : "Svaret kunne ikke hentes. Prøv igen.",
         sources: [],
       };
-      setMessages((prev) => (prev.some((item) => item.id === aiId) ? prev.map((item) => (item.id === aiId ? aiMsg : item)) : [...prev, aiMsg]));
+      setMessages((prev) => {
+        const live = prev.find((item) => item.id === aiId);
+        if (timedOut && live && live.text.trim().length > 80) return prev;
+        return prev.some((item) => item.id === aiId) ? prev.map((item) => (item.id === aiId ? aiMsg : item)) : [...prev, aiMsg];
+      });
     } finally {
       if (run === answerRun.current) {
         answerAbort.current = null;
