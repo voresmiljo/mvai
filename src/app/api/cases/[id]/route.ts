@@ -18,7 +18,8 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   if (body?.room && typeof body.room === "object") {
     const primaryDocument = typeof body.primaryDocument === "string" ? body.primaryDocument : null;
     const baseSavedAt = typeof body.baseSavedAt === "number" && Number.isFinite(body.baseSavedAt) ? body.baseSavedAt : null;
-    const saved = await saveOwnCaseRoom(id, body.room, primaryDocument, baseSavedAt);
+    const keepMessages = body.mergeMessages === true;
+    const saved = await saveOwnCaseRoom(id, body.room, primaryDocument, baseSavedAt, keepMessages);
     if (saved.error === "Du er ikke logget ind.") {
       return NextResponse.json({ error: saved.error }, { status: 401 });
     }

@@ -187,7 +187,8 @@ export async function saveOwnCaseRoom(
   id: string,
   room: unknown,
   primaryDocument: string | null,
-  baseSavedAt?: number | null
+  baseSavedAt?: number | null,
+  keepMessages = false
 ): Promise<{ error?: string; savedAt?: number }> {
   const user = await getSessionUser();
   if (!user) return { error: "Du er ikke logget ind." };
@@ -206,7 +207,15 @@ export async function saveOwnCaseRoom(
     .maybeSingle();
   const previous = parseCaseRoom((current as { preview_summary?: string | null } | null)?.preview_summary);
   const inSync = previous?.savedAt == null || baseSavedAt === previous.savedAt;
-  if (previous && !inSync) clean.messages = mergeRoomMessages(previous.messages, clean.messages);
+  if (previous && keepMessages) {
+    clean.messages = mergeRoomMessages(previous.messages, clean.messages);
+    clean.primaryFile = previous.primaryFile;
+    clean.supplementaryFiles = previous.supplementaryFiles;
+    clean.notes = previous.notes;
+    clean.uploadConsentAt = clean.uploadConsentAt || previous.uploadConsentAt;
+  } else if (previous && !inSync) {
+    clean.messages = mergeRoomMessages(previous.messages, clean.messages);
+  }
   const addsMessage = previous
     ? clean.messages.some((item) => !previous.messages.some((stored) => stored.id === item.id))
     : false;
