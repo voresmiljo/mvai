@@ -4,7 +4,7 @@ import OpenAI from "openai";
 import { caseActSources, type CaseUploadFile } from "@/lib/caseUploadIndex";
 import { modelDialogue } from "@/lib/chatTurns";
 import { guardCitations, markFileCitations } from "@/lib/citationGuard";
-import { citeChunkLists } from "@/lib/kildeCitation";
+import { citeChunkLists, kildeContext } from "@/lib/kildeCitation";
 import type { DocumentPage } from "@/lib/documentText";
 import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
 import { archiveAnswer, waitsForUser, withSearchCoverage } from "@/lib/sourceInquiry";
@@ -359,9 +359,11 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       ? "Der er ikke søgt, fordi brugeren har bedt om at vente."
       : aboutSources && citedMaterial.length === 0
         ? "Der er ikke et læsbart uddrag fra kilderne i kildeupload."
-        : citedMaterial.length > 0
-          ? citedMaterial.map((item) => formatSource(item)).join("\n\n")
-          : "Søgningen i grundmappen og temamapperne fandt ingen chunks.";
+        : aboutSources
+          ? kildeContext(citedMaterial)
+          : citedMaterial.length > 0
+            ? citedMaterial.map((item) => formatSource(item)).join("\n\n")
+            : "Søgningen i grundmappen og temamapperne fandt ingen chunks.";
     const legalSearchNote = waiting || aboutSources || retrievedSources.length > 0
       ? ""
       : uploadSources.length > 0 || savedOutput.length > 0
@@ -372,7 +374,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       ? savedOutput.map((item) => formatSource(item)).join("\n\n")
       : "Der er ikke gemt output i sagen endnu.";
 
-    const systemPrompt = `${waiting ? "VENT: Brugeren har ikke stillet et spørgsmål endnu. Svar kun med én kort sætning, der starter med Modtaget, og som bekræfter, at du venter. Ingen analyse, ingen jura, ingen temamappe og ingen oplistning af kilder. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}${aboutSources ? "OVERBLIK OVER KILDEUPLOAD: Brugeren spørger, hvad kilderne omhandler. Beskriv hver kilde for sig, med filnavnet som overskrift. Giv hver kilde den samme grundighed: hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til, når uddraget siger det. Brug kun den kildes egne uddrag. Sæt kildens nummer på hver sætning i beskrivelsen. Nummeret er kildens, og kilden nævnes med sit fulde filnavn. Skriv ikke en parentes med chunk-numre, også når sætningen kun siger, hvad dokumentet er, hvem sagen er mellem, og hvornår det er afgjort. For en dom skal beskrivelsen også sige, hvad retten nåede frem til. Det står ofte i uddraget lige før den sidste korte linje. Stop ikke ved dato og parter. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag. Gæt ikke indholdet ud fra filnavnet. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}Du er MVAI – en specialiseret, objektiv og fagligt funderet digital assistent til miljøvurdering af planer, programmer og konkrete projekter i Danmark. Du betjener myndigheder, rådgivere, forskere og miljøorganisationer.
+    const systemPrompt = `${waiting ? "VENT: Brugeren har ikke stillet et spørgsmål endnu. Svar kun med én kort sætning, der starter med Modtaget, og som bekræfter, at du venter. Ingen analyse, ingen jura, ingen temamappe og ingen oplistning af kilder. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}${aboutSources ? "OVERBLIK OVER KILDEUPLOAD: Brugeren spørger, hvad kilderne omhandler. Beskriv hver kilde for sig, med filnavnet som overskrift. Giv hver kilde den samme grundighed: hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til, når uddraget siger det. Brug kun den kildes egne uddrag. Skriv ikke et tal efter sætningen, og skriv ikke en parentes med et tal. Kilden nævnes med sit fulde filnavn. For en dom skal beskrivelsen også sige, hvad retten nåede frem til. Det står ofte i uddraget lige før den sidste korte linje. Stop ikke ved dato og parter. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag. Gæt ikke indholdet ud fra filnavnet. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}Du er MVAI – en specialiseret, objektiv og fagligt funderet digital assistent til miljøvurdering af planer, programmer og konkrete projekter i Danmark. Du betjener myndigheder, rådgivere, forskere og miljøorganisationer.
 
 DIT RETSLIGE ARBEJDSOMRÅDE FOR DENNE SAG ER:
 - Proceskategori: ${scopeName}
@@ -459,7 +461,7 @@ ${scopeRules}
 
 6. KILDEHENVISNINGER:
 Kilderne ovenfor er nummereret [1], [2], [3]. Henvis med det nummer, kilden har i listen, og kun nummeret. Samme kilde beholder samme nummer, hver gang den bruges.
-Sæt kildemærket i samme sætning som enhver lovhenvisning og enhver juridisk eller miljøfaglig påstand, også i den første sætning. Eksempel: miljøvurderingslovens afsnit III, § 21 [1].
+Sæt kildemærket på den påstand, uddraget underbygger. Flere sætninger i træk fra samme uddrag får ét mærke til sidst i det stykke. Er hele afsnittet fra ét uddrag, står mærket til sidst i afsnittet. Eksempel: miljøvurderingslovens afsnit III, § 21 [1].
 Skriv ikke titel, paragraf eller journalnummer inde i hakparenteserne. Skriv ikke markdown-links. Brug kun numre, der findes i listen.
 Et nummer må kun stå på en sætning, når den kildes eget uddrag nævner reglen. Nævner uddraget ikke habitatdirektivet, habitatbekendtgørelsen, bilag IV, yngle- og rasteområder eller officialprincippet, må sætningen hverken handle om det eller bære kildens nummer. Begrebsdisciplinen er en ordforklaring, ikke en kilde. Sig ikke reglen fra hukommelsen og sæt ikke et andet dokuments nummer på.
 En KILDEUPLOAD er en afkrydset kilde under fanen Kildeupload. Henvis med dens nummer, og nævn dokumentnavn og sidetal kun som de står i uddragets afsnit. Sig kildeupload, ikke sagsakt.
@@ -481,7 +483,7 @@ STRUKTUR:
 ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under Overblik." : "Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder."} Følg Kritisk kollega: intet udkast, ingen handlingsplan og ingen indledende ros. Et direkte spørgsmål i indsat korrespondance skal analyseres. Kategori B besvares kun med de to afsnit under Todelstype. Når brugeren selv oplyser en rolle, en organisation eller en person, og ikke stiller et retligt spørgsmål, så følg Samtalehukommelse: kun bekræftelsen, uden opfølgende spørgsmål, og brug ikke afklaringssætningen. En kort eller uspecificeret henvendelse, som ikke er besvaret i kildeupload eller samtalen, er kategori A, følger afsnittet Afklarende dialog og får ingen eksempler. Hvis kilderne ikke rækker, så begynd med sætningen under Kildeutilstrækkelighed. Usikkerhedsafsnit kun efter punkt 3. En risiko skrives ind i brødteksten, aldrig som egen overskrift. Nummererede lister bruger 1., 2., 3. Afslut kontant, uden høflighedsfrase.`;
 
     const modelPrompt = aboutSources
-      ? `Du beskriver de kilder, brugeren har lagt under fanen Kildeupload. Skriv kort på dansk. Skriv om hver kilde i listen. Spring ingen over. For hver kilde: filnavnet som overskrift, derefter hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til. For en dom skal rettens resultat med. Det står ofte i uddraget lige før den sidste korte linje. Stop ikke ved dato og parter. Brug kun uddraget. Sæt kildens nummer på hver sætning. Nummeret er kildens, og kilden nævnes med sit fulde filnavn. Skriv ikke en parentes med chunk-numre. Sig kildeupload, ikke sagsakt. Gæt ikke indholdet ud fra filnavnet. Nævn ikke en kilde, der ikke står i listen. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag.\n\nKILDEUPLOAD:\n${fileContext}\n\nUDDRAG:\n${sourcesContext}`
+      ? `Du beskriver de kilder, brugeren har lagt under fanen Kildeupload. Skriv kort på dansk. Skriv om hver kilde i listen. Spring ingen over. For hver kilde: filnavnet som overskrift, derefter hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til. For en dom skal rettens resultat med. Det står ofte i uddraget lige før den sidste korte linje. Stop ikke ved dato og parter. Brug kun uddraget. Skriv ikke et tal efter sætningen, og skriv ikke en parentes med et tal. Kilden nævnes med sit fulde filnavn. Sig kildeupload, ikke sagsakt. Gæt ikke indholdet ud fra filnavnet. Nævn ikke en kilde, der ikke står i listen. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag.\n\nKILDEUPLOAD:\n${fileContext}\n\nUDDRAG:\n${sourcesContext}`
       : systemPrompt;
 
     // 1. STANDARDMODEL: Claude Sonnet / Anthropic (hvis ANTHROPIC_API_KEY er konfigureret)

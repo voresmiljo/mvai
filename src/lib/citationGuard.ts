@@ -206,45 +206,178 @@ function titleStem(title: string): string {
   return title.trim().toLowerCase().replace(/\.(pdf|docx|doc|odt|txt|rtf)$/i, "");
 }
 
-const TRAILING_SOURCE_NUMBER = /(?<!§\s*)(?<!nr\.\s*)(?<!stk\.\s*)(?<!s\.\s*)(?<!side\s)(?<=\s)(\d{1,2})\.?(?=\s*$)/i;
+const BORROWED_MARK = /\[\d{1,2}\]|\(\s*\d{1,2}\s*\)/g;
+const SENTENCE_NUMBER = /(?<!§\s*)(?<!nr\.\s*)(?<!stk\.\s*)(?<!s\.\s*)(?<!side\s*)(?<![\d.])\d{1,2}\.(?=\s+[A-ZÆØÅ])/g;
+const TRAILING_NUMBER = /(?<!§\s*)(?<!nr\.\s*)(?<!stk\.\s*)(?<!s\.\s*)(?<!side\s*)\s+\d{1,2}\.?\s*$/;
+
+function stripBorrowedNumbers(line: string): string {
+  return line
+    .replace(BORROWED_MARK, "")
+    .replace(SENTENCE_NUMBER, ".")
+    .replace(TRAILING_NUMBER, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+\./g, ".")
+    .replace(/[ \t]+$/g, "");
+}
+
+function words(value: string): Set<string> {
+  return new Set(fold(value).split(/[^a-z0-9]+/).filter((word) => word.length > 3));
+}
+
+function overlap(sentence: string, chunk: string): number {
+  const left = words(sentence);
+  if (left.size < 3) return 0;
+  const right = words(chunk);
+  let hit = 0;
+  for (const word of left) if (right.has(word)) hit += 1;
+  return hit >= 2 ? hit / left.size : 0;
+}
+
+type FileChunk = { index: number; title: string; stem: string; text: string };
+
+function fileChunks(sources: GuardableSource[]): FileChunk[] {
+  return sources.flatMap((source, index) => {
+    if (source.sourceType !== "sagsakt") return [];
+    const title = (source.title || "").trim();
+    if (title.length < 4) return [];
+    return [{ index: index + 1, title, stem: titleStem(title), text: source.textSnippet || "" }];
+  });
+}
+
+function headingOf(line: string, uploads: FileChunk[]): { title: string; rest: string; chunks: FileChunk[] } | null {
+  const trimmed = line.trim().replace(/^#{1,3}\s+/, "").replace(/^[*_]+|[*_]+$/g, "").trim();
+  const plain = trimmed.toLowerCase();
+  let found: FileChunk | null = null;
+  for (const item of uploads) {
+    const title = item.title.toLowerCase();
+    const matches = plain === title || plain === item.stem || plain.startsWith(`${title} `) || plain.startsWith(`${item.stem} `);
+    if (matches && (!found || item.title.length > found.title.length)) found = item;
+  }
+  if (!found) return null;
+  const chunks = uploads.filter((item) => item.stem === found.stem);
+  const titled = plain.startsWith(found.title.toLowerCase());
+  const head = titled ? found.title : found.stem;
+  const rest = plain === found.title.toLowerCase() || plain === found.stem ? "" : trimmed.slice(head.length).trim();
+  return { title: found.title, rest, chunks };
+}
+
+function splitSentences(text: string): string[] {
+  return text
+    .split(/(?<=[.!?])\s+(?=[A-ZÆØÅ])/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+}
+
+function withMark(text: string, index: number): string {
+  const trimmed = text.trim();
+  if (!trimmed) return trimmed;
+  if (new RegExp(`\\[${index}\\]\\s*$`).test(trimmed)) return trimmed;
+  return `${trimmed} [${index}]`;
+}
+
+function citeSection(body: string, chunks: FileChunk[]): string {
+  const cleaned = body
+    .split("\n")
+    .map((line) => stripBorrowedNumbers(line))
+    .filter((line) => line.trim())
+    .join(" ")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+  if (!cleaned) return "";
+  const usable = chunks.filter((chunk) => chunk.text.trim());
+  if (!usable.length) return cleaned;
+  const sentences = splitSentences(cleaned);
+  const picks = sentences.map((sentence) => {
+    let best: { index: number; score: number } | null = null;
+    for (const chunk of usable) {
+      const score = overlap(sentence, chunk.text);
+      if (score >= 0.12 && (!best || score > best.score)) best = { index: chunk.index, score };
+    }
+    return best?.index ?? null;
+  });
+  const used = [...new Set(picks.filter((index): index is number => index != null))];
+  if (used.length <= 1) return withMark(cleaned, used[0] ?? usable[0].index);
+
+  const runs: { text: string; index: number | null }[] = [];
+  sentences.forEach((sentence, position) => {
+    const index = picks[position];
+    const last = runs[runs.length - 1];
+    if (last && last.index === index) last.text += ` ${sentence}`;
+    else runs.push({ text: sentence, index });
+  });
+  for (let position = 0; position < runs.length; position += 1) {
+    if (runs[position].index != null) continue;
+    runs[position].index = runs[position - 1]?.index ?? runs[position + 1]?.index ?? used[0];
+  }
+  const merged: { text: string; index: number }[] = [];
+  for (const run of runs) {
+    const index = run.index ?? used[0];
+    const last = merged[merged.length - 1];
+    if (last && last.index === index) last.text += ` ${run.text}`;
+    else merged.push({ text: run.text, index });
+  }
+  return merged.map((run) => withMark(run.text, run.index)).join(" ");
+}
+
+function collapseSameChunk(text: string): string {
+  const paragraphs = text.split(/\n{2,}/);
+  return paragraphs
+    .map((paragraph) => {
+      const marks = [...paragraph.matchAll(/\[(\d{1,2})\]/g)].map((match) => Number(match[1]));
+      const used = [...new Set(marks)];
+      if (!used.length) return paragraph;
+      if (used.length === 1) {
+        const bare = stripBorrowedNumbers(paragraph).trim();
+        return withMark(bare, used[0]);
+      }
+      const sentences = splitSentences(paragraph);
+      const runs: { text: string; index: number | null }[] = [];
+      for (const sentence of sentences) {
+        const found = sentence.match(/\[(\d{1,2})\]/);
+        const index = found ? Number(found[1]) : null;
+        const last = runs[runs.length - 1];
+        const bare = stripBorrowedNumbers(sentence).trim();
+        if (last && last.index === index) last.text += ` ${bare}`;
+        else runs.push({ text: bare, index });
+      }
+      for (let position = 0; position < runs.length; position += 1) {
+        if (runs[position].index != null) continue;
+        runs[position].index = runs[position - 1]?.index ?? runs[position + 1]?.index ?? null;
+      }
+      return runs
+        .filter((run) => run.text.trim())
+        .map((run) => (run.index == null ? run.text.trim() : withMark(run.text, run.index)))
+        .join(" ");
+    })
+    .join("\n\n");
+}
 
 export function markFileCitations(text: string, sources: GuardableSource[]): string {
-  const titles: { keys: string[]; number: number }[] = [];
-  const seen = new Set<string>();
-  sources.forEach((source, index) => {
-    if (source.sourceType !== "sagsakt") return;
-    const title = (source.title || "").trim();
-    if (title.length < 4) return;
-    const stem = titleStem(title);
-    if (seen.has(stem)) return;
-    seen.add(stem);
-    titles.push({ keys: [title.toLowerCase(), stem], number: index + 1 });
-  });
-  if (!titles.length) return text;
+  const uploads = fileChunks(sources);
+  if (!uploads.length) return collapseSameChunk(text);
 
-  const mentioned = (line: string) => {
-    const plain = line.toLowerCase();
-    return titles.find((item) => item.keys.some((key) => key.length >= 4 && plain.includes(key)));
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let buffer: string[] = [];
+  let current: FileChunk[] | null = null;
+  const flush = () => {
+    if (!buffer.length) return;
+    const body = buffer.join("\n");
+    out.push(current ? citeSection(body, current) : collapseSameChunk(body));
+    buffer = [];
   };
 
-  let current: number | null = null;
-  return text
-    .split("\n")
-    .map((line) => {
-      const plain = line.trim().toLowerCase().replace(/^[#*_]+|[#*_]+$/g, "").trim();
-      const heading = titles.find((item) => item.keys.includes(plain));
-      if (heading) {
-        current = heading.number;
-        return line;
-      }
-      if (!line.trim() || /\[\d{1,2}\]/.test(line)) return line;
-      const named = mentioned(line);
-      const owner = named?.number ?? current;
-      if (owner == null) return line;
-      const linked = line.replace(TRAILING_SOURCE_NUMBER, (full) => `[${owner}]${full.endsWith(".") ? "." : ""}`);
-      if (linked !== line) return linked;
-      const stamped = line.replace(/([.!?])(?=\s+[A-ZÆØÅ]|\s*$)/g, ` [${owner}]$1`);
-      return stamped === line ? `${line} [${owner}]` : stamped;
-    })
-    .join("\n");
+  for (const line of lines) {
+    const heading = headingOf(line, uploads);
+    if (!heading) {
+      buffer.push(line);
+      continue;
+    }
+    flush();
+    current = heading.chunks;
+    out.push(heading.title);
+    buffer = heading.rest ? [heading.rest] : [];
+  }
+  flush();
+  return out.filter((part) => part.trim()).join("\n");
 }
