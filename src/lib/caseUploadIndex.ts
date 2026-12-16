@@ -243,10 +243,10 @@ export async function caseActSources(input: {
   if (input.whole) {
     const picked: RetrievedSource[] = [];
     for (const file of files) {
-      for (const chunk of fileChunks(file)) {
-        picked.push(uploadChunkSource(chunk, 80));
-        if (picked.length >= 80) return picked;
-      }
+      const chunks = file.pages.length
+        ? chunksFromPages(file.id, file.name, file.pages, Number.MAX_SAFE_INTEGER)
+        : stored.get(file.id) || [];
+      for (const chunk of chunks) picked.push(uploadChunkSource(chunk, 80));
     }
     return picked;
   }
