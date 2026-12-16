@@ -200,7 +200,40 @@ export type LocalUploadScope = {
   names: string[] | null;
   folders: false;
   overview: true;
+  whole?: boolean;
 };
+
+const ONE_SOURCE =
+  /(?:fortæl|forklar|beskriv|gennemg|overblik|opsummer|resum|gennemlæs|læs den|læs det|omhandler|handler om|indhold|essens|pointen|relat|sammenh|passer|høre til|hører til|hvad (?:er|handler|omhandler|går))/i;
+
+// Hensigten er én kilde: den, der lige er lagt op, eller den ene kilde, spørgsmålet nævner.
+function asksAboutOneSource(text: string): boolean {
+  if (/\bom (?:den|det)(?:\s+(?:her|nye|seneste|nyeste|sidste))?(?:\s*[?.!,]|\s+og\b|\s*$)/i.test(text)) return true;
+  if (/\b(?:kilden|dokumentet|filen|bilaget)\b/i.test(text)) return true;
+  if (/(?:lagt op|l[æa]gge op|upl[oa]+d\w*)/i.test(text) && /\b(?:den|det|en|et)\b/i.test(text)) return true;
+  if (/\b(?:den|det|en|et)\s+(?:nye|seneste|nyeste|sidste)\s+(?:kilde|dokument|fil|bilag)\b/i.test(text)) return true;
+  if (/\b(?:ny|seneste|sidste|nyeste)\s+(?:kilde|dokument|fil|bilag)\b/i.test(text)) return true;
+  if (/\bhvad er det for\b/i.test(text) && /(?:kilde|dokument|fil|bilag)/i.test(text)) return true;
+  return false;
+}
+
+// «Fortæl om den» og andre formuleringer med samme hensigt læser hele den ene kilde.
+export function aboutTheNewSource(message: string, names: string[]): string[] {
+  const text = message.replace(/\s+/g, " ").trim();
+  const clean = names.map((name) => name.trim()).filter(Boolean);
+  if (!text || text.length > 700 || !clean.length) return [];
+  if (/\b(?:to|tre|flere|disse|begge|hvilke)\b/i.test(text)) return [];
+  if (/\bkilder\b/i.test(text) && !/\b(?:den|det|denne)\b/i.test(text)) return [];
+  const count = latestUploadCount(text);
+  if (count !== null && count !== 1) return [];
+  if (asksForUploadedFiles(text)) return [];
+  if (!ONE_SOURCE.test(text)) return [];
+  const named = filesNamedInQuestion(text, clean);
+  if (named.length === 1) return named;
+  if (named.length > 1) return [];
+  if (!asksAboutOneSource(text)) return [];
+  return clean.slice(-1);
+}
 
 // Spørgsmålet handler om kilderne i kildeupload. Et emne i kilderne ændrer ikke søgningen.
 // Sagen, retten, loven eller de øvrige kilder gør, at der søges i alle tilvalgte kilder og mapper.
@@ -212,8 +245,10 @@ export function asksBeyondTheUploads(message: string): boolean {
 }
 
 export function localUploadScope(message: string, names: string[]): LocalUploadScope | null {
-  if (asksBeyondTheUploads(message)) return null;
   const clean = names.map((name) => name.trim()).filter(Boolean);
+  const portrait = aboutTheNewSource(message, clean);
+  if (portrait.length) return { names: portrait, folders: false, overview: true, whole: true };
+  if (asksBeyondTheUploads(message)) return null;
   const latest = latestUploadCount(message);
   const about = asksAboutUploads(message);
   if (!about && !(latest && /(?:kilde|dokument|fil|upload|bilag)/i.test(message))) return null;
@@ -225,7 +260,7 @@ export function localUploadScope(message: string, names: string[]): LocalUploadS
   };
 }
 
-const ABOUT_THE_TEXT = /(?:omhandler|handler om|hvad siger|beskriv|gennemg|overblik|indhold|relat)/i;
+const ABOUT_THE_TEXT = /(?:omhandler|handler om|\bhandler\b|hvad siger|beskriv|gennemg|overblik|indhold|relat|opsummer|resum|fortæl|forklar)/i;
 const UPLOADED = /(?:upl[oa]+d\w*|lagt op|l[æa]gge op|kildeupload)/i;
 
 // Navnet på det, der er lagt op. Et spørgsmål om teksten i kilden er ikke med.

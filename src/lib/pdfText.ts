@@ -1,3 +1,5 @@
+import { withoutPrintedFolio } from "@/lib/kildeCitation";
+
 const PAGE_LIMIT = 8000;
 
 function pageText(value: string): string {
@@ -10,7 +12,10 @@ export async function pagesFromPdf(bytes: Uint8Array): Promise<{ page: number; t
   const result = await extractText(bytes, { mergePages: false });
   const list = Array.isArray(result.text) ? result.text : [result.text || ""];
   return list
-    .map((text, index) => ({ page: index + 1, text: pageText(typeof text === "string" ? text : "") }))
+    .map((text, index) => {
+      const page = index + 1;
+      return { page, text: withoutPrintedFolio(pageText(typeof text === "string" ? text : ""), page) };
+    })
     .filter((item) => item.text);
 }
 

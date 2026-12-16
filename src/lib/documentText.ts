@@ -1,4 +1,5 @@
 import { inflateRawSync } from "node:zlib";
+import { withoutPrintedFolio } from "@/lib/kildeCitation";
 
 const TEXT_LIMIT = 40000;
 
@@ -94,7 +95,10 @@ export async function pagesFromDocument(name: string, bytes: Uint8Array): Promis
   try {
     if (lower.endsWith(".pdf") || (bytes[0] === 0x25 && bytes[1] === 0x50)) {
       const pages = (await pdfPages(bytes))
-        .map((text, index) => ({ page: index + 1, text: pageText(text) }))
+        .map((text, index) => {
+          const page = index + 1;
+          return { page, text: withoutPrintedFolio(pageText(text), page) };
+        })
         .filter((item) => item.text);
       return pages;
     }

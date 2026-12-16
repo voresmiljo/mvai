@@ -934,7 +934,7 @@ export function CaseWorkspace({
         (file): file is NonNullable<typeof file> => Boolean(file && file.included && !file.personalData)
       )
     );
-    const wide: SearchScope = { names: null, folders: true, overview: false };
+    const wide: SearchScope = { names: null, folders: true, overview: false, whole: false };
     const known = uploadListAnswer(userText, uploadOrder) ? null : localUploadScope(userText, uploadOrder);
     let scope: SearchScope = known ?? wide;
     if (!known && !uploadListAnswer(userText, uploadOrder)) {
@@ -970,6 +970,10 @@ export function CaseWorkspace({
     const filePayload = (file: { id: string; text?: string }) => {
       const pages = filePagesRef.current.get(file.id) || [];
       const text = fileTextRef.current.get(file.id) || file.text || "";
+      if (scope.whole) {
+        if (pages.length) return { text: "", pages };
+        return { text, pages: [] };
+      }
       if (overview) {
         if (pages.length) return { text: "", pages: pagesForOverview(pages) };
         return { text: textForOverview(text), pages: [] };
@@ -1004,7 +1008,7 @@ export function CaseWorkspace({
               ...filePayload(file),
             })),
           uploads: uploadOrder,
-          search: { folders: scope.folders, overview: scope.overview },
+          search: { folders: scope.folders, overview: scope.overview, whole: scope.whole === true },
           history: overview ? [] : modelDialogue(messages),
           output: overview
             ? []

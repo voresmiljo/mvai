@@ -232,6 +232,7 @@ export async function caseActSources(input: {
   caseId: string;
   files: CaseUploadFile[];
   overview?: boolean;
+  whole?: boolean;
 }): Promise<RetrievedSource[]> {
   const files = input.files.filter((file) => file.id && file.name).slice(0, CASE_FILE_CAP);
   if (!files.length) return [];
@@ -239,6 +240,16 @@ export async function caseActSources(input: {
   const stored = chunksByFile(files, missing.length ? await loadStoredChunks(input.caseId, missing) : []);
   const fileChunks = (file: CaseUploadFile): UploadChunk[] =>
     file.pages.length ? searchChunksFromPages(file.id, file.name, file.pages) : stored.get(file.id) || [];
+  if (input.whole) {
+    const picked: RetrievedSource[] = [];
+    for (const file of files) {
+      for (const chunk of fileChunks(file)) {
+        picked.push(uploadChunkSource(chunk, 80));
+        if (picked.length >= 80) return picked;
+      }
+    }
+    return picked;
+  }
   if (input.overview || asksAboutUploads(input.question) || describesLatestUploads(input.question) !== null) {
     const groups = files.map((file) => overviewChunks(fileChunks(file), 2));
     const depth = groups.reduce((max, group) => Math.max(max, group.length), 0);

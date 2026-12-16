@@ -2,6 +2,7 @@ export type SearchScope = {
   names: string[] | null;
   folders: boolean;
   overview: boolean;
+  whole?: boolean;
 };
 
 export function wideSearch(): SearchScope {
