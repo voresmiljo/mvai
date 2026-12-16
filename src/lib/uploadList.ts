@@ -217,17 +217,32 @@ function asksAboutOneSource(text: string): boolean {
   return false;
 }
 
-// «Fortæl om den» og andre formuleringer med samme hensigt læser hele den ene kilde.
+function portraitCount(text: string): number | null {
+  const recent = text.match(LATEST_COUNT);
+  if (recent) return parseCount(recent[1] || recent[2] || "");
+  if (/(?:upl[oa]+d\w*|lagt op)/i.test(text)) {
+    const match = text.match(COUNT_NEAR_UPLOAD);
+    if (match) return parseCount(match[1] || match[2] || "");
+    if (/\b(?:den|det)\b/i.test(text)) return 1;
+  }
+  return null;
+}
+
+// «Fortæl om den» og «forklar de seneste tre kilder» læser de kilder helt.
 export function aboutTheNewSource(message: string, names: string[]): string[] {
   const text = message.replace(/\s+/g, " ").trim();
   const clean = names.map((name) => name.trim()).filter(Boolean);
   if (!text || text.length > 700 || !clean.length) return [];
-  if (/\b(?:to|tre|flere|disse|begge|hvilke)\b/i.test(text)) return [];
-  if (/\bkilder\b/i.test(text) && !/\b(?:den|det|denne)\b/i.test(text)) return [];
-  const count = latestUploadCount(text);
-  if (count !== null && count !== 1) return [];
+  if (/\bhvilke\b/i.test(text)) return [];
   if (asksForUploadedFiles(text)) return [];
   if (!ONE_SOURCE.test(text)) return [];
+  const count = portraitCount(text);
+  if (count !== null && count > 1 && /(?:kilde|dokument|fil|bilag)/i.test(text)) {
+    return newestUploadNames(clean, count);
+  }
+  if (/\b(?:to|tre|flere|disse|begge)\b/i.test(text)) return [];
+  if (/\bkilder\b/i.test(text) && !/\b(?:den|det|denne)\b/i.test(text)) return [];
+  if (count !== null && count !== 1) return [];
   const named = filesNamedInQuestion(text, clean);
   if (named.length === 1) return named;
   if (named.length > 1) return [];
