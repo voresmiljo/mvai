@@ -259,7 +259,7 @@ export async function caseActSources(input: {
     .map((item) => item.file);
   const local = ordered.flatMap((file) => fileChunks(file));
   const fallback = () =>
-    selectUploadChunks(input.question, local).map((chunk, index) =>
+    selectUploadChunks(input.question, local, 4, true).map((chunk, index) =>
       uploadChunkSource(chunk, Math.max(40, 80 - index * 10))
     );
   if (!isCaseUuid(input.caseId)) return fallback();
@@ -270,8 +270,7 @@ export async function caseActSources(input: {
   for (const file of ordered) {
     const chunks = fileChunks(file);
     const matched = selectUploadChunks(input.question, chunks, 2, true);
-    const fromText = (matched.length ? matched : overviewChunks(chunks).slice(0, 1))
-      .map((chunk) => uploadChunkSource(chunk, matched.length ? 70 : 40));
+    const fromText = matched.map((chunk) => uploadChunkSource(chunk, 70));
     const fromVector = vectorHitsFor.filter((source) => belongsToFile(source, file.id)).slice(0, 2);
     const group: RetrievedSource[] = [];
     for (const source of [...fromText, ...fromVector]) {

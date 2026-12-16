@@ -286,7 +286,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     }
     const uploadLabels = filesForAnswer.map((file, index) => (index === 0 && primaryFile && file.name === primaryFile.name ? `${file.name} (primær)` : file.name));
     const scopedNote = searched.folders
-      ? "Alle tilvalgte kilder og mapper er søgt. Brug uddragene fra dem.\n"
+      ? "Alle tilvalgte kilder og mapper er søgt. Brug uddragene fra dem. En afkrydset kilde uden uddrag i listen herunder rammer ikke spørgsmålet og bruges ikke i svaret.\n"
       : "Spørgsmålet handler om de medsendte kilder. Andre kilder og mapperne er ikke søgt.\n";
     const fileContext = uploadLabels.length
       ? `${scopedNote}Afkrydsede kilder i kildeupload: ${uploadLabels.join(", ")}.\nUddragene står i kildelisten som KILDEUPLOAD med dokumentnavn og sidetal. Henvis med kildens nummer, ikke med et nummer pr. chunk. Når du nævner kilden, så skriv dens fulde filnavn. Skriv ikke en parentes med flere numre. Nævn et sidetal kun når afsnittet har et. Sig aldrig, at du ikke kan læse en afkrydset kilde i kildeupload. Hvis brugeren spørger, om du kan læse kilden, så svar ud fra uddragene: Ja, jeg kan se kilden [dokumentnavn] i kildeupload. Kald ikke dokumentet en miljørapport eller en miljøkonsekvensrapport, medmindre uddraget selv er det lovdefinerede dokument. Sagens titel er kun en overskrift.`
