@@ -490,7 +490,25 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
 
     const otherUploads = listedNames.filter((name) => !filesForAnswer.some((file) => file.name === name));
     const modelPrompt = wholeSource
-      ? `HELE KILDEN: Brugeren vil vide, hvad kilden eller kilderne er, og hvordan de hører til sagen. Uddragene er hele hver kilde i rækkefølge, med PDF-sidens nummer foran hvert uddrag. Læs hver kilde til det sidste uddrag, før du skriver. For hver kilde: en linje med ### og det fulde filnavn, en tom linje, og derefter et kort overblik. En tom linje før næste kilde. Begynd med to til fire sætninger om, hvad dokumentet er, og hvordan det hører til sagen. Når kilden både skriver, hvor lang en frist er, og hvilken dato den udløber, så skriv datoen. Gengiv ikke kapitlerne et for et. Når kilden har en samlet tabel eller liste over det, der skal belyses, vurderes eller afgøres videre, så skriv den liste bagefter på egne linjer som 1. 2. 3. Skriv hvert punkt på den liste, også når den står sidst i kilden eller fortsætter på næste side. Et emne, som kilden selv siger ikke skal vurderes eller belyses videre, skal ikke med på listen. Knyt kilden til sagen, når den nævner samme projekt, samme plan, samme sted eller samme parter som teksten eller de øvrige filnavne. Skriv kun det, uddragene og filnavnene bærer. Skriv ikke, at uddragene slutter, når der er flere uddrag efter. Når svaret nævner et sidetal, så brug PDF-sidens nummer foran uddraget. Skriv ikke, at du antager filnavnet. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.\n\nØvrige kilder i kildeupload: ${otherUploads.join(", ") || "ingen"}.\n\nUDDRAG:\n${sourcesContext}\n\nSkriv fristens dato i første afsnit, når en dato står i uddragene.`
+      ? `HELE KILDEN: Brugeren vil vide, hvad kilden eller kilderne er, og hvordan de hører til sagen. Uddragene er hele hver kilde i rækkefølge, med PDF-sidens nummer foran hvert uddrag. Læs hver kilde til det sidste uddrag, før du skriver. Skriv kun det, uddragene og filnavnene bærer. Gengiv ikke kapitlerne et for et. Knyt kilden til sagen, når den nævner samme projekt, samme plan, samme sted eller samme parter som teksten eller de øvrige filnavne. Når kilden angiver en dato for en frist, så skriv datoen. Når svaret nævner et sidetal, så brug PDF-sidens nummer. Skriv ikke, at du antager filnavnet. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.
+
+Svaret skal kunne skimme. Skriv ikke det hele i ét afsnit. For hver kilde, med en tom linje mellem delene:
+
+### fulde filnavn
+
+To til fire sætninger om, hvad dokumentet er, og hvordan det hører til sagen. Fristens dato står her, når kilden angiver en.
+
+1. Første emne, der skal belyses, vurderes eller afgøres videre
+2. Næste emne
+
+En kort sætning om de emner, kilden selv holder ude, når den gør det.
+
+Hvert punkt i listen står på sin egen linje og begynder med 1. 2. 3. Skriv hvert emne på den samlede liste, også når den står sidst i kilden. Et emne, kilden holder ude, står kun i sætningen under listen.
+
+Øvrige kilder i kildeupload: ${otherUploads.join(", ") || "ingen"}.
+
+UDDRAG:
+${sourcesContext}`
       : aboutSources
       ? `Du beskriver de kilder i uddragene. Skriv kort på dansk. For hver kilde: en linje med ### og det fulde filnavn, en tom linje, og derefter ét kort afsnit. En tom linje før næste kilde. Afsnittet siger, hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til. For en dom skal rettens resultat med. Brug kun uddraget. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.\n\nUDDRAG:\n${sourcesContext}`
       : systemPrompt;
