@@ -4,7 +4,7 @@ import OpenAI from "openai";
 import { caseActSources, type CaseUploadFile } from "@/lib/caseUploadIndex";
 import { modelDialogue } from "@/lib/chatTurns";
 import { guardCitations, markFileCitations } from "@/lib/citationGuard";
-import { citeChunkLists, kildeContext } from "@/lib/kildeCitation";
+import { citeChunkLists, excerptForModel, kildeContext } from "@/lib/kildeCitation";
 import type { DocumentPage } from "@/lib/documentText";
 import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
 import { archiveAnswer, waitsForUser, withSearchCoverage } from "@/lib/sourceInquiry";
@@ -356,7 +356,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
         : item.sourceType === "sagsakt"
           ? "KILDEUPLOAD"
           : "RETSKILDE";
-      const excerpt = item.textSnippet.trim().slice(0, 1800);
+      const excerpt = excerptForModel(item.textSnippet, item.lawSection || item.citation, 1800);
       return `[${sourceNumber(item)}] ${item.title}\nAfsnit: ${item.lawSection || "Ikke angivet"}\n${kind}\nHenvisning: ${item.citation}\nDato: ${item.date || "Ikke angivet"}\nUddrag:\n"${excerpt}"`;
     };
 
@@ -491,7 +491,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
 
     const otherUploads = listedNames.filter((name) => !filesForAnswer.some((file) => file.name === name));
     const modelPrompt = wholeSource
-      ? `HELE DEN NYE KILDE: Brugeren vil have et kort og komplet overblik over den nye kilde, og hvordan den hører til sagen. Uddragene er hele kilden i rækkefølge. Skriv ### og det fulde filnavn, en tom linje, og derefter overblikket. Sig hvad dokumentet er, når uddraget selv siger det, for eksempel et afgrænsningsnotat efter miljøvurderingsloven. Sig hvilket projekt det gælder. Når samme projekt eller samme lokalplan står i de øvrige filnavne, så sig at det er det projekt, sagen allerede arbejder med. Listen over emner, der skal belyses videre, er hele tabellen over de sandsynlige væsentlige miljøpåvirkninger. Tabellen kan fortsætte på næste side. Skriv hver miljøfaktor i tabellen som 1. 2. 3., også de faktorer der står før tabellens sidste side. Et emne, notatet holder ude af miljøkonsekvensrapporten, skal ikke med. Nævn høringsfristen, når den står i kilden. Sidetallet i uddraget er PDF-sidens nummer. Skriv ikke, at du antager filnavnet. Skriv ikke et tal efter sætningen. Gæt ikke et emne eller en frist, der ikke står i uddragene. Sig kildeupload, ikke sagsakt.\n\nØvrige kilder i kildeupload: ${otherUploads.join(", ") || "ingen"}.\n\nUDDRAG:\n${sourcesContext}`
+      ? `HELE KILDEN: Brugeren vil vide, hvad den ene kilde er, og hvordan den hører til sagen. Uddragene er hele kilden i rækkefølge, med PDF-sidens nummer foran hvert uddrag. Læs dem igennem. Skriv ### og det fulde filnavn, en tom linje, og derefter et kort overblik. Sig, hvad dokumentet er, ud fra teksten selv. Tag essensen i forhold til sagen: hvad kilden afgør, kræver, beskriver eller når frem til. Når kilden samler en liste, en tabel eller flere punkter, der hører sammen, så tag hvert punkt med, også når listen fortsætter på næste side. Udelad det, teksten selv holder ude. Knyt kilden til sagen, når den nævner samme projekt, samme plan, samme sted eller samme parter som teksten eller de øvrige filnavne. Skriv kun det, uddragene og filnavnene bærer. Når svaret nævner et sidetal, så brug PDF-sidens nummer foran uddraget. Skriv ikke, at du antager filnavnet. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.\n\nØvrige kilder i kildeupload: ${otherUploads.join(", ") || "ingen"}.\n\nUDDRAG:\n${sourcesContext}`
       : aboutSources
       ? `Du beskriver de kilder i uddragene. Skriv kort på dansk. For hver kilde: en linje med ### og det fulde filnavn, en tom linje, og derefter ét kort afsnit. En tom linje før næste kilde. Afsnittet siger, hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til. For en dom skal rettens resultat med. Brug kun uddraget. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.\n\nUDDRAG:\n${sourcesContext}`
       : systemPrompt;

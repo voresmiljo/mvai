@@ -36,7 +36,35 @@ export function chunkPlace(source: { id?: string; lawSection?: string; citation?
   return "Ikke sidetal. Søg i den hentede fil efter de første ord i teksten herunder.";
 }
 
-export function kildeContext(sources: { title?: string; pdfFileName?: string; textSnippet?: string }[]): string {
+export function pdfPageFromLabel(label: string | undefined): number | null {
+  const match = (label || "").match(/\bs\.\s*(\d+)\b/i);
+  return match ? Number(match[1]) : null;
+}
+
+// Det trykte sidetal står ofte alene forrest eller bagerst i teksten. PDF-sidens nummer er et andet tal.
+export function withoutPrintedFolio(text: string, pdfPage: number | null): string {
+  let next = text.trim();
+  if (!pdfPage) return next;
+  if (/^\d{1,3}$/.test(next) && isPrintedFolio(Number(next), pdfPage)) return "";
+  const lead = next.match(/^(\d{1,3})(?=\s)/);
+  if (lead && isPrintedFolio(Number(lead[1]), pdfPage)) next = next.slice(lead[1].length).trim();
+  const tail = next.match(/\s(\d{1,3})$/);
+  if (tail && isPrintedFolio(Number(tail[1]), pdfPage)) next = next.slice(0, -tail[1].length).trim();
+  return next;
+}
+
+function isPrintedFolio(printed: number, pdfPage: number): boolean {
+  const gap = pdfPage - printed;
+  return printed >= 1 && printed <= 500 && gap >= 1 && gap <= 4;
+}
+
+export function excerptForModel(text: string, label: string | undefined, limit: number): string {
+  const page = pdfPageFromLabel(label);
+  const body = withoutPrintedFolio(text.trim().slice(0, limit), page);
+  return page ? `PDF-side ${page}: ${body}` : body;
+}
+
+export function kildeContext(sources: { title?: string; pdfFileName?: string; textSnippet?: string; lawSection?: string; citation?: string }[]): string {
   const numbers = kildeNumbers(sources);
   const groups: { n: number; title: string; excerpts: string[] }[] = [];
   sources.forEach((source, index) => {
@@ -46,8 +74,8 @@ export function kildeContext(sources: { title?: string; pdfFileName?: string; te
       group = { n, title: (source.pdfFileName || source.title || "").trim(), excerpts: [] };
       groups.push(group);
     }
-    const excerpt = (source.textSnippet || "").trim().slice(0, 1800);
-    if (excerpt) group.excerpts.push(excerpt);
+    const excerpt = excerptForModel(source.textSnippet || "", source.lawSection || source.citation, 1800);
+    if (excerpt.replace(/^PDF-side \d+:\s*/, "").trim()) group.excerpts.push(excerpt);
   });
   return groups
     .map((group) => `[${group.n}] ${group.title}\n${group.excerpts.map((text) => `"${text}"`).join("\n\n")}`)
