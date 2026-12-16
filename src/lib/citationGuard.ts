@@ -211,13 +211,16 @@ const SENTENCE_NUMBER = /(?<!§\s*)(?<!nr\.\s*)(?<!stk\.\s*)(?<!s\.\s*)(?<!side\
 const TRAILING_NUMBER = /(?<!§\s*)(?<!nr\.\s*)(?<!stk\.\s*)(?<!s\.\s*)(?<!side\s*)\s+\d{1,2}\.?\s*$/;
 
 function stripBorrowedNumbers(line: string): string {
-  return line
+  const list = line.match(/^(\d+\.\s+|[*-]\s+)([\s\S]*)$/);
+  const body = list ? list[2] : line;
+  const cleaned = body
     .replace(BORROWED_MARK, "")
     .replace(SENTENCE_NUMBER, ".")
     .replace(TRAILING_NUMBER, "")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\s+\./g, ".")
     .replace(/[ \t]+$/g, "");
+  return list ? `${list[1]}${cleaned.trim()}` : cleaned;
 }
 
 function words(value: string): Set<string> {
@@ -285,15 +288,19 @@ function finishedSentence(text: string): boolean {
   return /[.!?]$/.test(bare);
 }
 
-function citeSection(body: string, chunks: FileChunk[], force = true): string {
-  const cleaned = body
-    .split("\n")
-    .map((line) => stripBorrowedNumbers(line))
-    .filter((line) => line.trim())
-    .join(" ")
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
-  if (!cleaned) return "";
+function citeLine(line: string, chunks: FileChunk[], force: boolean): string {
+  const usable = chunks.filter((chunk) => chunk.text.trim());
+  if (!usable.length) return line;
+  let best: { index: number; score: number } | null = null;
+  for (const chunk of usable) {
+    const score = overlap(line, chunk.text);
+    if (score >= 0.12 && (!best || score > best.score)) best = { index: chunk.index, score };
+  }
+  const index = best?.index ?? (force ? usable[0].index : null);
+  return index == null ? line : withMark(line, index);
+}
+
+function citeProse(cleaned: string, chunks: FileChunk[], force: boolean): string {
   const usable = chunks.filter((chunk) => chunk.text.trim());
   if (!usable.length) return cleaned;
   const sentences = splitSentences(cleaned);
@@ -328,6 +335,31 @@ function citeSection(body: string, chunks: FileChunk[], force = true): string {
     else merged.push({ text: run.text, index });
   }
   return merged.map((run) => withMark(run.text, run.index)).join(" ");
+}
+
+function citeSection(body: string, chunks: FileChunk[], force = true): string {
+  const blocks: string[] = [];
+  let prose: string[] = [];
+  const flushProse = () => {
+    const text = prose.join(" ").replace(/[ \t]{2,}/g, " ").trim();
+    prose = [];
+    if (text) blocks.push(citeProse(text, chunks, force));
+  };
+  for (const raw of body.split("\n")) {
+    const line = raw.trim();
+    if (!line) {
+      flushProse();
+      continue;
+    }
+    if (/^\d+\.\s+\S/.test(line) || /^[*-]\s+\S/.test(line)) {
+      flushProse();
+      blocks.push(citeLine(stripBorrowedNumbers(line), chunks, force));
+      continue;
+    }
+    prose.push(stripBorrowedNumbers(line));
+  }
+  flushProse();
+  return blocks.filter((part) => part.trim()).join("\n");
 }
 
 function collapseSameChunk(text: string): string {
@@ -406,11 +438,14 @@ export function markFileCitations(text: string, sources: GuardableSource[]): str
   flush();
   const parts = out.filter((part) => part.trim());
   if (parts.length && markdownTitle(parts[parts.length - 1]) && !fileHeading(parts[parts.length - 1])) parts.pop();
+  const tail = parts[parts.length - 1] || "";
+  const tailIsList = /^\s*(?:\d+\.|[*-])\s+\S/m.test(tail);
   if (
     parts.length >= 2 &&
     markdownTitle(parts[parts.length - 2]) &&
     !fileHeading(parts[parts.length - 2]) &&
-    !finishedSentence(parts[parts.length - 1])
+    !finishedSentence(tail) &&
+    !tailIsList
   ) {
     parts.splice(parts.length - 2, 2);
   }

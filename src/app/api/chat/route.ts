@@ -492,18 +492,20 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
     const modelPrompt = wholeSource
       ? `HELE KILDEN: Brugeren vil vide, hvad kilden eller kilderne er, og hvordan de hører til sagen. Uddragene er hele hver kilde i rækkefølge, med PDF-sidens nummer foran hvert uddrag. Læs hver kilde til det sidste uddrag, før du skriver. Skriv kun det, uddragene og filnavnene bærer. Gengiv ikke kapitlerne et for et. Knyt kilden til sagen, når den nævner samme projekt, samme plan, samme sted eller samme parter som teksten eller de øvrige filnavne. Når kilden angiver en dato for en frist, så skriv datoen. Når svaret nævner et sidetal, så brug PDF-sidens nummer. Skriv ikke, at du antager filnavnet. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.
 
-Svaret skal kunne skimme. Skriv ikke det hele i ét afsnit. For hver kilde, med en tom linje mellem delene:
+Svaret skal kunne skimme. Brug ### til overskrifter. Skriv ikke alt i ét afsnit. Tallene 1. 2. 3. foran et emne skal blive stående.
 
 ### fulde filnavn
 
 To til fire sætninger om, hvad dokumentet er, og hvordan det hører til sagen. Fristens dato står her, når kilden angiver en.
 
+### Emner der skal videre
+
 1. Første emne, der skal belyses, vurderes eller afgøres videre
 2. Næste emne
 
-En kort sætning om de emner, kilden selv holder ude, når den gør det.
+### Holdes ude
 
-Hvert punkt i listen står på sin egen linje og begynder med 1. 2. 3. Skriv hvert emne på den samlede liste, også når den står sidst i kilden. Et emne, kilden holder ude, står kun i sætningen under listen.
+Én sætning om de emner, kilden selv holder ude. Spring de to sidste overskrifter over, når kilden ikke har sådan en liste.
 
 Øvrige kilder i kildeupload: ${otherUploads.join(", ") || "ingen"}.
 
