@@ -325,7 +325,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
             overview: searched.overview,
             whole: searched.whole,
           })
-        ).slice(0, 12);
+        ).slice(0, searched.whole ? 80 : 12);
     if (req.signal.aborted) return new Response(null, { status: 499 });
     const outputSlots = Math.max(0, 8 - retrievedSources.length);
     const savedOutput = waiting || aboutSources
@@ -491,7 +491,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
 
     const otherUploads = listedNames.filter((name) => !filesForAnswer.some((file) => file.name === name));
     const modelPrompt = wholeSource
-      ? `HELE KILDEN: Brugeren vil vide, hvad den ene kilde er, og hvordan den hører til sagen. Uddragene er hele kilden i rækkefølge, med PDF-sidens nummer foran hvert uddrag. Læs dem igennem. Skriv ### og det fulde filnavn, en tom linje, og derefter et kort overblik. Sig, hvad dokumentet er, ud fra teksten selv. Tag essensen i forhold til sagen: hvad kilden afgør, kræver, beskriver eller når frem til. Når kilden samler en liste, en tabel eller flere punkter, der hører sammen, så tag hvert punkt med, også når listen fortsætter på næste side. Udelad det, teksten selv holder ude. Knyt kilden til sagen, når den nævner samme projekt, samme plan, samme sted eller samme parter som teksten eller de øvrige filnavne. Skriv kun det, uddragene og filnavnene bærer. Når svaret nævner et sidetal, så brug PDF-sidens nummer foran uddraget. Skriv ikke, at du antager filnavnet. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.\n\nØvrige kilder i kildeupload: ${otherUploads.join(", ") || "ingen"}.\n\nUDDRAG:\n${sourcesContext}`
+      ? `HELE KILDEN: Brugeren vil vide, hvad den ene kilde er, og hvordan den hører til sagen. Uddragene er hele kilden i rækkefølge, med PDF-sidens nummer foran hvert uddrag. Læs dem til det sidste uddrag, før du skriver. Skriv ### og det fulde filnavn, en tom linje, og derefter et kort overblik. Begynd med, hvad dokumentet er, og hvordan det hører til sagen. To til fire sætninger. Gengiv ikke kapitlerne et for et. Når kilden samler en liste, en tabel eller flere punkter, der hører sammen, så skriv den liste færdig, også når den står sidst i kilden eller fortsætter på næste side. Udelad det, teksten selv holder ude. Knyt kilden til sagen, når den nævner samme projekt, samme plan, samme sted eller samme parter som teksten eller de øvrige filnavne. Skriv kun det, uddragene og filnavnene bærer. Skriv ikke, at uddragene slutter, når der er flere uddrag efter. Når svaret nævner et sidetal, så brug PDF-sidens nummer foran uddraget. Skriv ikke, at du antager filnavnet. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.\n\nØvrige kilder i kildeupload: ${otherUploads.join(", ") || "ingen"}.\n\nUDDRAG:\n${sourcesContext}`
       : aboutSources
       ? `Du beskriver de kilder i uddragene. Skriv kort på dansk. For hver kilde: en linje med ### og det fulde filnavn, en tom linje, og derefter ét kort afsnit. En tom linje før næste kilde. Afsnittet siger, hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til. For en dom skal rettens resultat med. Brug kun uddraget. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.\n\nUDDRAG:\n${sourcesContext}`
       : systemPrompt;
@@ -550,7 +550,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
         const reply = await anthropic.messages.create(
           {
             model,
-            max_tokens: wholeSource ? 1400 : aboutSources ? 800 : 1600,
+            max_tokens: wholeSource ? 1600 : aboutSources ? 800 : 1600,
             system: modelPrompt,
             output_config: { effort: "low" },
             messages: aboutSources
