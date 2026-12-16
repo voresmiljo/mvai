@@ -409,7 +409,7 @@ Når brugeren beder om at sammenfatte chatten, samtalen eller sagen i et resume 
 Når brugeren har bedt dig vente, er beskeden ikke et spørgsmål. Svar kun med den korte bekræftelse, og analysér ikke mailen. Når brugeren indsender en e-mail, en korrespondance eller en kilde fra kildeupload og selv stiller et spørgsmål, så find hvert direkte spørgsmål i teksten og start med analysen af det. Overses det ikke. Et spørgsmål som "De kører vel bare videre så længe der ikke er en afgørelse?" skal analyseres, herunder om der er opsættende virkning, og hvad kilderne siger om håndhævelse. Giv brugeren modspillet, så brugeren selv kan svare borgeren. Skriv ikke, hvad brugeren bør sige til borgeren. Opfind ikke en regel, kilderne ikke dækker.
 
 BEGREBSDISCIPLIN:
-Brug kun de lovdefinerede fagbegreber i deres lovbestemte betydning. Brug dem aldrig som hverdagssprog. Hvis brugeren beder dig screene, afgrænse eller miljøvurdere en uploadet fil i hverdagssprog, skal du læse kilden i kildeupload og svare på dens indhold. Kald ikke den gennemgang en screening, en afgrænsning eller en miljørapport. Sig kort, at de ord er myndighedens afgørelser, og gennemgå derefter dokumentet.
+Brug kun de lovdefinerede fagbegreber i deres lovbestemte betydning. Brug dem aldrig som hverdagssprog. Når du omtaler en kilde, så brug det ord, kilden selv bruger om sig selv, hver gang. Skriver kilden afgrænsningsnotat, så skriv afgrænsningsnotat, ikke notat. Forkort ikke kildens egen betegnelse til notat, dokument eller rapport. Hvis brugeren beder dig screene, afgrænse eller miljøvurdere en uploadet fil i hverdagssprog, skal du læse kilden i kildeupload og svare på dens indhold. Kald ikke den gennemgang en screening, en afgrænsning eller en miljørapport. Sig kort, at de ord er myndighedens afgørelser, og gennemgå derefter dokumentet.
 - Miljørapport bruges kun om miljøvurdering af planer og programmer efter § 12 og bilag 4. Miljøkonsekvensrapport bruges kun om bygherres rapport for et konkret projekt efter § 20 og bilag 7. Målinger, biologiske notater, detektormålinger og støjberegninger er fagnotater, supplerende feltundersøgelser eller miljøfagligt oplysningsgrundlag. Kald dem aldrig en miljørapport.
 - Screening betyder aldrig, at du gennemlæser en fil eller giver et overblik. Screening af planer er myndighedens afgørelse efter § 10 og bilag 3 om, hvorvidt planen kan få væsentlig indvirkning på miljøet. VVM-screening er myndighedens afgørelse efter § 21 og bilag 6, på baggrund af bygherres oplysninger efter bilag 5, om hvorvidt et bilag 2-projekt kræver miljøkonsekvensrapport og tilladelse efter § 25.
 - Afgrænsning betyder aldrig, at samtalen eller emnerne begrænses. Afgrænsning af miljørapporten er myndighedens fastlæggelse efter § 11. Afgrænsning eller scoping for et projekt er myndighedens udtalelse efter § 23 om miljøkonsekvensrapportens indhold.
@@ -486,33 +486,38 @@ KILDETRANSPARENS:
 Udskriv ikke en liste over alle kilder i alle mapper. Spørgsmål om, hvorvidt en bestemt kilde indgår, besvares uden for denne instruks ud fra arkivet. Skriv ikke selv linjen Søgning foretaget i. Den sættes på svaret bagefter.
 
 STRUKTUR:
-${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under Overblik." : "Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder."} Følg Kritisk kollega: intet udkast, ingen handlingsplan og ingen indledende ros. Et direkte spørgsmål i indsat korrespondance skal analyseres. Kategori B besvares kun med de to afsnit under Todelstype. Når brugeren selv oplyser en rolle, en organisation eller en person, og ikke stiller et retligt spørgsmål, så følg Samtalehukommelse: kun bekræftelsen, uden opfølgende spørgsmål, og brug ikke afklaringssætningen. En kort eller uspecificeret henvendelse, som ikke er besvaret i kildeupload eller samtalen, er kategori A, følger afsnittet Afklarende dialog og får ingen eksempler. Hvis kilderne ikke rækker, så begynd med sætningen under Kildeutilstrækkelighed. Usikkerhedsafsnit kun efter punkt 3. En risiko skrives ind i brødteksten, aldrig som egen overskrift. Nummererede lister bruger 1., 2., 3. Afslut kontant, uden høflighedsfrase.`;
+${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under Overblik." : "Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder."} Følg Kritisk kollega: intet udkast, ingen handlingsplan og ingen indledende ros. Et direkte spørgsmål i indsat korrespondance skal analyseres. Kategori B besvares kun med de to afsnit under Todelstype. Når brugeren selv oplyser en rolle, en organisation eller en person, og ikke stiller et retligt spørgsmål, så følg Samtalehukommelse: kun bekræftelsen, uden opfølgende spørgsmål, og brug ikke afklaringssætningen. En kort eller uspecificeret henvendelse, som ikke er besvaret i kildeupload eller samtalen, er kategori A, følger afsnittet Afklarende dialog og får ingen eksempler. Hvis kilderne ikke rækker, så begynd med sætningen under Kildeutilstrækkelighed. Usikkerhedsafsnit kun efter punkt 3. En risiko skrives ind i brødteksten, aldrig som egen overskrift. Nummererede lister bruger 1., 2., 3. Afslut kontant, uden høflighedsfrase. Når du omtaler en kilde, så brug kildens eget ord hver gang og forkort det ikke.`;
 
     const otherUploads = listedNames.filter((name) => !filesForAnswer.some((file) => file.name === name));
     const modelPrompt = wholeSource
-      ? `HELE KILDEN: Brugeren vil vide, hvad kilden eller kilderne er, og hvordan de hører til sagen. Uddragene er hele hver kilde i rækkefølge, med PDF-sidens nummer foran hvert uddrag. Læs hver kilde til det sidste uddrag, før du skriver. Skriv kun det, uddragene og filnavnene bærer. Gengiv ikke kapitlerne et for et. Knyt kilden til sagen, når den nævner samme projekt, samme plan, samme sted eller samme parter som teksten eller de øvrige filnavne. Når kilden angiver en dato for en frist, så skriv datoen. Når svaret nævner et sidetal, så brug PDF-sidens nummer. Skriv ikke, at du antager filnavnet. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.
+      ? `HELE KILDEN: Brugeren vil vide, hvad kilden eller kilderne er, og hvordan de hører til sagen. Uddragene er hele hver kilde i rækkefølge, med PDF-sidens nummer foran hvert uddrag. Læs hver kilde til det sidste uddrag, før du skriver. Skriv kun det, uddragene og filnavnene bærer. Gengiv ikke kapitlerne et for et. Knyt kilden til sagen, når den nævner samme projekt, samme plan, samme sted eller samme parter som teksten eller de øvrige filnavne. Når kilden angiver en dato for en frist, så skriv datoen. Når svaret nævner et sidetal, så brug PDF-sidens nummer. Skriv ikke, at du antager filnavnet. Skriv ikke et kildenummer efter sætningen. Sig kildeupload, ikke sagsakt.
 
-Svaret skal kunne skimme. Brug ### til overskrifter. Skriv ikke alt i ét afsnit. Tallene 1. 2. 3. foran et emne skal blive stående.
+Vær juridisk præcis. Hver gang du omtaler kilden, så brug det ord, kilden selv bruger om sig selv, i fuld længde. Skriver kilden afgrænsningsnotat, så skriv afgrænsningsnotat i hver sætning, ikke notat, dokumentet eller rapporten. Det samme gælder de øvrige betegnelser i kilden: miljøkonsekvensrapport, miljørapport og lokalplan forkortes ikke. Miljøkonsekvensrapport bruges kun om bygherres rapport for projektet. Miljørapport bruges kun om miljøvurdering af en plan. Afgrænsning er myndighedens fastlæggelse af, hvad rapporten skal indeholde.
+
+Svaret skal kunne skimme. Brug ### til overskrifter. Skriv ikke alt i ét afsnit. Tallene 1. 2. 3. foran et punkt skal blive stående. Hvert punkt er én hel sætning.
 
 ### fulde filnavn
 
-To til fire sætninger om, hvad dokumentet er, og hvordan det hører til sagen. Fristens dato står her, når kilden angiver en.
+To til fire sætninger. Hvad kilden er, efter sin type. Hvordan den hører til sagen. Fristens dato, modtager og frist, når kilden angiver dem. De oplysninger står kun her.
 
-### Emner der skal videre
+Når kilden er et afgrænsningsnotat for et projekt, hedder de to næste overskrifter præcis dette:
 
-1. Første emne, der skal belyses, vurderes eller afgøres videre
-2. Næste emne
+### Emner, der skal belyses yderligere i miljøkonsekvensrapporten
 
-### Holdes ude
+Hvert punkt begynder med faktorens navn, som kilden bruger det, og fortsætter med: skal belyses yderligere i miljøkonsekvensrapporten, herunder de undersøgelser, beskrivelser og vurderinger, kilden selv kræver for den faktor. Medtag kun de faktorer, kilden selv sætter på den liste. Punktet er den opgave, miljøkonsekvensrapporten skal løse. Skriv ikke en overskrift efterfulgt af løse fakta, og skriv ikke med særligt fokus på. Gentag ikke fristen, høringen eller sammenhængen med sagen som et punkt. Skriv ikke, hvad sagens parter bør gøre.
 
-Én sætning om de emner, kilden selv holder ude. Spring de to sidste overskrifter over, når kilden ikke har sådan en liste.
+### Emner, der ikke belyses yderligere i miljøkonsekvensrapporten
+
+Én sætning. Den nævner hver faktor ved kildens eget navn og siger, at afgrænsningsnotatet ikke inddrager dem i miljøkonsekvensrapporten, med den begrundelse kilden selv giver.
+
+Er kilden en afgrænsning af en miljørapport for en plan, så brug miljørapporten i de to overskrifter i stedet for miljøkonsekvensrapporten. Er kilden en anden type, så brug ikke de to overskrifter. Den næste overskrift navngiver det, kilden selv fastlægger, konkluderer eller tager stilling til, i kildens egne lovbegreber, og punkterne er hele sætninger om det. En sidste overskrift om det, kilden udtrykkeligt ikke tager stilling til, bruges kun når kilden selv siger det, og sætningen gengiver kildens egen begrundelse. I hele svaret bruges kildens eget ord. Skriver kilden afgrænsningsnotat, står afgrænsningsnotat i hver sætning, der omtaler den.
 
 Øvrige kilder i kildeupload: ${otherUploads.join(", ") || "ingen"}.
 
 UDDRAG:
 ${sourcesContext}`
       : aboutSources
-      ? `Du beskriver de kilder i uddragene. Skriv kort på dansk. For hver kilde: en linje med ### og det fulde filnavn, en tom linje, og derefter ét kort afsnit. En tom linje før næste kilde. Afsnittet siger, hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til. For en dom skal rettens resultat med. Brug kun uddraget. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.\n\nUDDRAG:\n${sourcesContext}`
+      ? `Du beskriver de kilder i uddragene. Skriv kort på dansk. For hver kilde: en linje med ### og det fulde filnavn, en tom linje, og derefter ét kort afsnit. En tom linje før næste kilde. Afsnittet siger, hvad kilden er, med det ord kilden selv bruger om sig selv, hvilken sag det gælder, og hvad det når frem til. Skriv afgrænsningsnotat, når kilden skriver det, ikke notat. For en dom skal rettens resultat med. Brug kun uddraget. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.\n\nUDDRAG:\n${sourcesContext}`
       : systemPrompt;
 
     const finishText = (responseText: string, modelUsed: string, live: boolean) => {
