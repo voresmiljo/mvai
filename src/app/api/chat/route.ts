@@ -490,22 +490,27 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
 
     const otherUploads = listedNames.filter((name) => !filesForAnswer.some((file) => file.name === name));
     const modelPrompt = wholeSource
-      ? `HELE KILDEN: Brugeren vil vide, hvad kilden eller kilderne er, og hvordan de hører til sagen. Uddragene er hele hver kilde i rækkefølge, med PDF-sidens nummer foran hvert uddrag. Læs hver kilde til det sidste uddrag, før du skriver. Skriv kun det, uddragene og filnavnene bærer. Gengiv ikke kapitlerne et for et. Knyt kilden til sagen, når den nævner samme projekt, samme plan, samme sted eller samme parter som teksten eller de øvrige filnavne. Når kilden angiver en dato for en frist, så skriv datoen. Når svaret nævner et sidetal, så brug PDF-sidens nummer. Skriv ikke, at du antager filnavnet. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.
+      ? `HELE KILDEN: Brugeren vil vide, hvad kilden eller kilderne er, og hvordan de hører til sagen. Uddragene er hele hver kilde i rækkefølge, med PDF-sidens nummer foran hvert uddrag. Læs hver kilde til det sidste uddrag, før du skriver. Skriv kun det, uddragene og filnavnene bærer. Gengiv ikke kapitlerne et for et. Knyt kilden til sagen, når den nævner samme projekt, samme plan, samme sted eller samme parter som teksten eller de øvrige filnavne. Når kilden angiver en dato for en frist, så skriv datoen. Når svaret nævner et sidetal, så brug PDF-sidens nummer. Skriv ikke, at du antager filnavnet. Skriv ikke et kildenummer efter sætningen. Sig kildeupload, ikke sagsakt.
 
-Svaret skal kunne skimme. Brug ### til overskrifter. Skriv ikke alt i ét afsnit. Tallene 1. 2. 3. foran et emne skal blive stående.
+Vær juridisk præcis. Kald kilden ved den type, den selv er: afgrænsningsnotatet, miljøkonsekvensrapporten, miljørapporten, lokalplanen, dommen eller fagnotatet. Skriv ikke notatet eller dokumentet, når typen fremgår. Miljøkonsekvensrapport bruges kun om bygherres rapport for projektet. Miljørapport bruges kun om miljøvurdering af en plan. Afgrænsning er myndighedens fastlæggelse af, hvad rapporten skal indeholde.
+
+Svaret skal kunne skimme. Brug ### til overskrifter. Skriv ikke alt i ét afsnit. Tallene 1. 2. 3. foran et punkt skal blive stående. Hvert punkt er én hel sætning.
 
 ### fulde filnavn
 
-To til fire sætninger om, hvad dokumentet er, og hvordan det hører til sagen. Fristens dato står her, når kilden angiver en.
+To til fire sætninger. Hvad kilden er, efter sin type. Hvordan den hører til sagen. Fristens dato, modtager og frist, når kilden angiver dem. De oplysninger står kun her.
 
-### Emner der skal videre
+Når kilden er et afgrænsningsnotat for et projekt, hedder de to næste overskrifter præcis dette:
 
-1. Første emne, der skal belyses, vurderes eller afgøres videre
-2. Næste emne
+### Emner, der skal belyses yderligere i miljøkonsekvensrapporten
 
-### Holdes ude
+Hvert punkt begynder med faktorens navn, som kilden bruger det, og fortsætter med: skal belyses yderligere i miljøkonsekvensrapporten, herunder de undersøgelser, beskrivelser og vurderinger, kilden selv kræver for den faktor. Medtag kun de faktorer, kilden selv sætter på den liste. Punktet er den opgave, miljøkonsekvensrapporten skal løse. Skriv ikke en overskrift efterfulgt af løse fakta, og skriv ikke med særligt fokus på. Gentag ikke fristen, høringen eller sammenhængen med sagen som et punkt. Skriv ikke, hvad sagens parter bør gøre.
 
-Én sætning om de emner, kilden selv holder ude. Spring de to sidste overskrifter over, når kilden ikke har sådan en liste.
+### Emner, der ikke belyses yderligere i miljøkonsekvensrapporten
+
+Én sætning. Den nævner hver faktor ved kildens eget navn og siger, at afgrænsningsnotatet ikke inddrager dem i miljøkonsekvensrapporten, med den begrundelse kilden selv giver.
+
+Er kilden en afgrænsning af en miljørapport for en plan, så brug miljørapporten i de to overskrifter i stedet for miljøkonsekvensrapporten. Er kilden en anden type, så brug ikke de to overskrifter. Den næste overskrift navngiver det, kilden selv fastlægger, konkluderer eller tager stilling til, i kildens egne lovbegreber, og punkterne er hele sætninger om det. En sidste overskrift om det, kilden udtrykkeligt ikke tager stilling til, bruges kun når kilden selv siger det, og sætningen gengiver kildens egen begrundelse.
 
 Øvrige kilder i kildeupload: ${otherUploads.join(", ") || "ingen"}.
 
