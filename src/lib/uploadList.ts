@@ -200,7 +200,23 @@ export type LocalUploadScope = {
   names: string[] | null;
   folders: false;
   overview: true;
+  whole?: boolean;
 };
+
+// «Fortæl om den nye kilde» læser hele den seneste kilde, også når spørgsmålet bagefter nævner sagen.
+export function aboutTheNewSource(message: string, names: string[]): string[] {
+  const text = message.replace(/\s+/g, " ").trim();
+  if (!text || text.length > 500) return [];
+  if (/\b(?:to|tre|flere|disse|begge)\b/i.test(text)) return [];
+  if (/\bkilder\b/i.test(text) && !/\b(?:den|det)\b/i.test(text)) return [];
+  const count = latestUploadCount(text);
+  if (count !== null && count !== 1) return [];
+  const fresh = /(?:lagt op|l[æa]gge op|upl[oa]+d\w*|ny(?:e)? kilde|den nye kilde|nyt dokument|den nye fil)/i.test(text);
+  const tells = /(?:fortæl|forklar|gennemg|beskriv|overblik|omhandler)/i.test(text);
+  const aboutIt = /(?:om den|om det|om kilden|om dokumentet|om filen)/i.test(text);
+  if (!fresh || !(tells || aboutIt) || !/(?:kilde|dokument|fil)/i.test(text)) return [];
+  return names.map((name) => name.trim()).filter(Boolean).slice(-1);
+}
 
 // Spørgsmålet handler om kilderne i kildeupload. Et emne i kilderne ændrer ikke søgningen.
 // Sagen, retten, loven eller de øvrige kilder gør, at der søges i alle tilvalgte kilder og mapper.
@@ -212,8 +228,10 @@ export function asksBeyondTheUploads(message: string): boolean {
 }
 
 export function localUploadScope(message: string, names: string[]): LocalUploadScope | null {
-  if (asksBeyondTheUploads(message)) return null;
   const clean = names.map((name) => name.trim()).filter(Boolean);
+  const portrait = aboutTheNewSource(message, clean);
+  if (portrait.length) return { names: portrait, folders: false, overview: true, whole: true };
+  if (asksBeyondTheUploads(message)) return null;
   const latest = latestUploadCount(message);
   const about = asksAboutUploads(message);
   if (!about && !(latest && /(?:kilde|dokument|fil|upload|bilag)/i.test(message))) return null;

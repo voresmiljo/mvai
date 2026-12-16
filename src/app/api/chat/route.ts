@@ -149,11 +149,12 @@ function uploadedDocument(value: unknown): { id: string; name: string; text: str
 
 const WAIT_REPLY = "Modtaget. Jeg venter, til du stiller spørgsmålet.";
 
-function decidedSearch(value: unknown): { folders: boolean; overview: boolean } {
-  if (!value || typeof value !== "object") return { folders: true, overview: false };
-  const row = value as { folders?: unknown; overview?: unknown };
+function decidedSearch(value: unknown): { folders: boolean; overview: boolean; whole: boolean } {
+  if (!value || typeof value !== "object") return { folders: true, overview: false, whole: false };
+  const row = value as { folders?: unknown; overview?: unknown; whole?: unknown };
   const folders = row.folders === false ? false : true;
-  return { folders, overview: row.overview === true && !folders };
+  const overview = row.overview === true && !folders;
+  return { folders, overview, whole: row.whole === true && overview };
 }
 
 function presentReply(
@@ -161,7 +162,7 @@ function presentReply(
   text: string,
   themes: string[],
   uploads: string[],
-  searched: { folders: boolean; overview: boolean }
+  searched: { folders: boolean; overview: boolean; whole?: boolean }
 ): string {
   const shaped = shapeReply(text);
   if (waitsForUser(message)) {
@@ -271,7 +272,9 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     const uploadNames = uploadFiles.map((file) => file.name);
     const listedNames = namedUploads ?? uploadNames;
     const known = localUploadScope(message, listedNames);
-    const searched = known ? { folders: false as const, overview: true as const } : decidedSearch(searchRaw);
+    const searched = known
+      ? { folders: false as const, overview: true as const, whole: known.whole === true }
+      : decidedSearch(searchRaw);
     const allowed = new Set(known?.names ?? []);
     const filesForAnswer = allowed.size ? uploadFiles.filter((file) => allowed.has(file.name)) : uploadFiles;
     const coverageNames = filesForAnswer.map((file) => file.name);
@@ -300,6 +303,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
     // En besked, der beder om at vente, er ikke et spørgsmål og søger ikke.
     const waiting = waitsForUser(message);
     const aboutSources = searched.overview;
+    const wholeSource = searched.whole === true;
     const onlyLatestUploads = !searched.folders;
     const modelSignal = () => AbortSignal.any([req.signal, AbortSignal.timeout(MODEL_WAIT_MS)]);
     const foundSources = waiting || aboutSources || onlyLatestUploads
@@ -319,6 +323,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
             caseId: typeof caseId === "string" ? caseId : "",
             files: filesForAnswer,
             overview: searched.overview,
+            whole: searched.whole,
           })
         ).slice(0, 12);
     if (req.signal.aborted) return new Response(null, { status: 499 });
@@ -361,7 +366,7 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
         ? "Der er ikke et læsbart uddrag fra kilderne i kildeupload."
         : aboutSources
           ? kildeContext(
-              citedMaterial.map((item) => ({ ...item, textSnippet: item.textSnippet.slice(0, 700) }))
+              citedMaterial.map((item) => ({ ...item, textSnippet: item.textSnippet.slice(0, wholeSource ? 1400 : 700) }))
             )
           : citedMaterial.length > 0
             ? citedMaterial.map((item) => formatSource(item)).join("\n\n")
@@ -484,7 +489,10 @@ Udskriv ikke en liste over alle kilder i alle mapper. Spørgsmål om, hvorvidt e
 STRUKTUR:
 ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under Overblik." : "Skriv ét sammenhængende svar om spørgsmålet. Ikke en opremsning af kilder."} Følg Kritisk kollega: intet udkast, ingen handlingsplan og ingen indledende ros. Et direkte spørgsmål i indsat korrespondance skal analyseres. Kategori B besvares kun med de to afsnit under Todelstype. Når brugeren selv oplyser en rolle, en organisation eller en person, og ikke stiller et retligt spørgsmål, så følg Samtalehukommelse: kun bekræftelsen, uden opfølgende spørgsmål, og brug ikke afklaringssætningen. En kort eller uspecificeret henvendelse, som ikke er besvaret i kildeupload eller samtalen, er kategori A, følger afsnittet Afklarende dialog og får ingen eksempler. Hvis kilderne ikke rækker, så begynd med sætningen under Kildeutilstrækkelighed. Usikkerhedsafsnit kun efter punkt 3. En risiko skrives ind i brødteksten, aldrig som egen overskrift. Nummererede lister bruger 1., 2., 3. Afslut kontant, uden høflighedsfrase.`;
 
-    const modelPrompt = aboutSources
+    const otherUploads = listedNames.filter((name) => !filesForAnswer.some((file) => file.name === name));
+    const modelPrompt = wholeSource
+      ? `HELE DEN NYE KILDE: Brugeren vil have et kort og komplet overblik over den nye kilde, og hvordan den hører til sagen. Uddragene er hele kilden i rækkefølge. Skriv ### og det fulde filnavn, en tom linje, og derefter overblikket. Sig hvad dokumentet er, når uddraget selv siger det, for eksempel et afgrænsningsnotat efter miljøvurderingsloven. Sig hvilket projekt det gælder. Når samme projekt eller samme lokalplan står i de øvrige filnavne, så sig at det er det projekt, sagen allerede arbejder med. List de emner, kilden afgrænser til videre belysning, som 1. 2. 3. Nævn høringsfristen, når den står i kilden. Sidetallet i uddraget er PDF-sidens nummer. Skriv ikke, at du antager filnavnet. Skriv ikke et tal efter sætningen. Gæt ikke et emne eller en frist, der ikke står i uddragene. Sig kildeupload, ikke sagsakt.\n\nØvrige kilder i kildeupload: ${otherUploads.join(", ") || "ingen"}.\n\nUDDRAG:\n${sourcesContext}`
+      : aboutSources
       ? `Du beskriver de kilder i uddragene. Skriv kort på dansk. For hver kilde: en linje med ### og det fulde filnavn, en tom linje, og derefter ét kort afsnit. En tom linje før næste kilde. Afsnittet siger, hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til. For en dom skal rettens resultat med. Brug kun uddraget. Skriv ikke et tal efter sætningen. Sig kildeupload, ikke sagsakt.\n\nUDDRAG:\n${sourcesContext}`
       : systemPrompt;
 
@@ -542,7 +550,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
         const reply = await anthropic.messages.create(
           {
             model,
-            max_tokens: aboutSources ? 800 : 1600,
+            max_tokens: wholeSource ? 1400 : aboutSources ? 800 : 1600,
             system: modelPrompt,
             output_config: { effort: "low" },
             messages: aboutSources
