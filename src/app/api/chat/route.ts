@@ -119,13 +119,15 @@ function uploadPages(value: unknown): DocumentPage[] {
   for (const item of value) {
     if (!item || typeof item !== "object") continue;
     const row = item as { page?: unknown; text?: unknown };
-    const text = typeof row.text === "string" ? row.text.replace(/\u0000/g, "").trim().slice(0, 8000) : "";
-    if (!text) continue;
+    const raw = typeof row.text === "string" ? row.text.replace(/\u0000/g, "").trim() : "";
+    if (!raw) continue;
     const page =
       typeof row.page === "number" && Number.isInteger(row.page) && row.page > 0 && row.page < 5000
         ? row.page
         : null;
-    pages.push({ page, text });
+    for (let start = 0; start < raw.length; start += 8000) {
+      pages.push({ page, text: raw.slice(start, start + 8000) });
+    }
   }
   return pages;
 }
@@ -490,7 +492,7 @@ ${aboutSources ? "Beskriv kilderne i kildeupload hver for sig, som anvist under 
 
     const otherUploads = listedNames.filter((name) => !filesForAnswer.some((file) => file.name === name));
     const modelPrompt = wholeSource
-      ? `HELE KILDEN: Brugeren vil vide, hvad kilden eller kilderne er, og hvordan de hører til sagen. Uddragene er hele hver kilde i rækkefølge, med PDF-sidens nummer foran hvert uddrag. Læs hver kilde til det sidste uddrag, før du skriver. Skriv kun det, uddragene og filnavnene bærer. Gengiv ikke kapitlerne et for et. Knyt kilden til sagen, når den nævner samme projekt, samme plan, samme sted eller samme parter som teksten eller de øvrige filnavne. Når kilden angiver en dato for en frist, så skriv datoen. Når svaret nævner et sidetal, så brug PDF-sidens nummer. Skriv ikke, at du antager filnavnet. Skriv ikke et kildenummer efter sætningen. Sig kildeupload, ikke sagsakt.
+      ? `HELE KILDEN: Brugeren vil vide, hvad kilden eller kilderne er, og hvordan de hører til sagen. Uddragene er hele hver kilde i rækkefølge, med PDF-sidens nummer foran hvert uddrag. Læs hver kilde til det sidste uddrag, før du skriver. Skriv kun det, uddragene og filnavnene bærer. Gengiv ikke kapitlerne et for et. Knyt kilden til sagen, når den nævner samme projekt, samme plan, samme sted eller samme parter som teksten eller de øvrige filnavne. Når kilden angiver en dato for en frist, så skriv datoen. Når svaret nævner et sidetal, så brug PDF-sidens nummer. Skriv ikke, at du antager filnavnet. Skriv ikke et kildenummer efter sætningen. Sig kildeupload, ikke sagsakt. Bed ikke brugeren lægge kilden op igen.
 
 Vær juridisk præcis. Hver gang du omtaler kilden, så brug det ord, kilden selv bruger om sig selv, i fuld længde. Skriver kilden afgrænsningsnotat, så skriv afgrænsningsnotat i hver sætning, ikke notat, dokumentet eller rapporten. Det samme gælder de øvrige betegnelser i kilden: miljøkonsekvensrapport, miljørapport og lokalplan forkortes ikke. Miljøkonsekvensrapport bruges kun om bygherres rapport for projektet. Miljørapport bruges kun om miljøvurdering af en plan. Afgrænsning er myndighedens fastlæggelse af, hvad rapporten skal indeholde.
 

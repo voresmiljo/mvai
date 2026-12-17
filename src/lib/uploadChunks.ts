@@ -12,12 +12,12 @@ const CHUNK = 1600;
 const MAX_CHUNKS = 160;
 const SEARCH_CHUNKS = 480;
 
-function windows(text: string): string[] {
+function windows(text: string, maxParts: number): string[] {
   const clean = text.replace(/\s+/g, " ").trim();
   if (!clean) return [];
   if (clean.length <= CHUNK) return [clean];
   const parts: string[] = [];
-  for (let start = 0; start < clean.length && parts.length < 6; start += CHUNK) {
+  for (let start = 0; start < clean.length && parts.length < maxParts; start += CHUNK) {
     parts.push(clean.slice(start, start + CHUNK));
   }
   return parts;
@@ -30,11 +30,12 @@ export function chunksFromPages(
   maxChunks = MAX_CHUNKS
 ): UploadChunk[] {
   const chunks: UploadChunk[] = [];
+  const maxParts = maxChunks > MAX_CHUNKS ? 30 : 6;
   for (const item of pages) {
     const text = typeof item.text === "string" ? item.text : "";
     const page = typeof item.page === "number" && item.page > 0 ? item.page : null;
     let part = 0;
-    for (const content of windows(text)) {
+    for (const content of windows(text, maxParts)) {
       chunks.push({ fileId, fileName, page, part, content });
       part += 1;
       if (chunks.length >= maxChunks) return chunks;

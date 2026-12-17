@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { AnswerBody } from "@/components/AnswerBody";
 import { deleteCaseFile, loadCaseFile, loadCaseText, saveCaseFile, saveCaseText } from "@/lib/caseFileStore";
+import { officePlainText } from "@/lib/officeText";
 import { readPdfPages } from "@/lib/pdfText";
 import { ANSWER_FAULTS, type AnswerFault } from "@/lib/answerFeedback";
 import { prepareRoomSave, rememberedPersonalDataFile, type CaseRoom } from "@/lib/caseRoom";
@@ -372,6 +373,20 @@ async function readDocument(file: File): Promise<{ text: string; pages: UploadPa
       return { text: "", pages: [] };
     }
     return { text: "", pages: [] };
+  }
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith(".docx") || lower.endsWith(".odt")) {
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const text = await officePlainText(
+        bytes,
+        lower.endsWith(".odt") ? "content.xml" : "word/document.xml",
+        lower.endsWith(".odt") ? /<\/text:p>/g : /<\/w:p>/g
+      );
+      return text ? { text, pages: [{ page: null, text }] } : { text: "", pages: [] };
+    } catch {
+      return { text: "", pages: [] };
+    }
   }
   const body = new FormData();
   body.append("file", file);
@@ -901,7 +916,7 @@ export function CaseWorkspace({
       (file): file is NonNullable<typeof file> => Boolean(file && file.included && !file.personalData)
     );
     const needed = uploadFilesToRead(userText, chronologicalFiles(includedForRead));
-    await Promise.all(needed.map((file) => rememberStoredText(file.id)));
+    await Promise.all(needed.map((file) => (documentIsReady(file.id) ? Promise.resolve() : ensureDocumentRead(file.id))));
     void sendRoom(false);
 
     try {
@@ -1202,14 +1217,6 @@ export function CaseWorkspace({
     fileTextRef.current.set(id, stored.text);
     filePagesRef.current.set(id, stored.pages);
     setFileEpoch((epoch) => epoch + 1);
-  };
-
-  const rememberStoredText = async (id: string) => {
-    if (documentIsReady(id)) return;
-    const stored = await loadCaseText(id).catch(() => null);
-    if (!stored || documentIsReady(id)) return;
-    if (!stored.pages.length && !stored.text.trim()) return;
-    keepStoredText(id, stored);
   };
 
   const ensureDocumentRead = (id: string): Promise<void> => {
