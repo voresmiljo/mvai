@@ -8,7 +8,7 @@ import { citeChunkLists, excerptForModel, kildeContext } from "@/lib/kildeCitati
 import type { DocumentPage } from "@/lib/documentText";
 import { gaveUp, LATE_ANSWER, MODEL_WAIT_MS } from "@/lib/functionDuration";
 import { archiveAnswer, waitsForUser, withSearchCoverage } from "@/lib/sourceInquiry";
-import { localUploadScope, uploadListAnswer } from "@/lib/uploadList";
+import { localUploadScope, uploadListAnswer, uploadsHeldAgainstTheCase } from "@/lib/uploadList";
 import { asksToCreateOutput, resumeText } from "@/lib/outputSave";
 import { THEME_FOLDERS } from "@/lib/themeFolders";
 import { searchSupabaseLegalSources } from "@/lib/vectorSearch";
@@ -382,7 +382,12 @@ Ved et generelt spørgsmål skal du svare på reglen for konkrete projekter. Næ
       ? savedOutput.map((item) => formatSource(item)).join("\n\n")
       : "Der er ikke gemt output i sagen endnu.";
 
-    const systemPrompt = `${waiting ? "VENT: Brugeren har ikke stillet et spørgsmål endnu. Svar kun med én kort sætning, der starter med Modtaget, og som bekræfter, at du venter. Ingen analyse, ingen jura, ingen temamappe og ingen oplistning af kilder. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}${aboutSources ? "OVERBLIK OVER KILDEUPLOAD: Brugeren spørger, hvad kilderne omhandler. Beskriv hver kilde for sig. Skriv ### og det fulde filnavn på sin egen linje, en tom linje, og derefter ét afsnit. En tom linje før næste kilde. Giv hver kilde den samme grundighed: hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til, når uddraget siger det. Brug kun den kildes egne uddrag. Skriv ikke et tal efter sætningen, og skriv ikke en parentes med et tal. Kilden nævnes med sit fulde filnavn. For en dom skal beskrivelsen også sige, hvad retten nåede frem til. Det står ofte i uddraget lige før den sidste korte linje. Stop ikke ved dato og parter. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag. Gæt ikke indholdet ud fra filnavnet. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}Du er MVAI – en specialiseret, objektiv og fagligt funderet digital assistent til miljøvurdering af planer, programmer og konkrete projekter i Danmark. Du betjener myndigheder, rådgivere, forskere og miljøorganisationer.
+    const heldAgainstCase = uploadsHeldAgainstTheCase(message, listedNames);
+    const caseRelation = heldAgainstCase.length
+      ? `FORHOLD TIL SAGEN: Spørgsmålet holder ${heldAgainstCase.join(" og ")} op mod sagen. Hvis en af dem selv beskriver sagen, skriv sammenhængen ud fra de to kilders egne uddrag. En sætning om, at den anden hører til samme sag eller til en anden sag, bæres af de uddrag, og kildehenvisningen er den kilde, sætningen er taget fra. Brug kun et uddrag fra de øvrige kilder, når de to kilder ikke selv viser, hvilken sag de hører til. Skriv ikke en liste over alle søgte kilder.\n\n`
+      : "";
+
+    const systemPrompt = `${caseRelation}${waiting ? "VENT: ` Brugeren har ikke stillet et spørgsmål endnu. Svar kun med én kort sætning, der starter med Modtaget, og som bekræfter, at du venter. Ingen analyse, ingen jura, ingen temamappe og ingen oplistning af kilder. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}${aboutSources ? "OVERBLIK OVER KILDEUPLOAD: Brugeren spørger, hvad kilderne omhandler. Beskriv hver kilde for sig. Skriv ### og det fulde filnavn på sin egen linje, en tom linje, og derefter ét afsnit. En tom linje før næste kilde. Giv hver kilde den samme grundighed: hvad dokumentet er, hvilken sag det gælder, og hvad det når frem til, når uddraget siger det. Brug kun den kildes egne uddrag. Skriv ikke et tal efter sætningen, og skriv ikke en parentes med et tal. Kilden nævnes med sit fulde filnavn. For en dom skal beskrivelsen også sige, hvad retten nåede frem til. Det står ofte i uddraget lige før den sidste korte linje. Stop ikke ved dato og parter. En kilde uden uddrag nævnes med filnavnet og sætningen, at der ikke er et læsbart uddrag. Gæt ikke indholdet ud fra filnavnet. Afsnittet om kildeutilstrækkelighed gælder ikke.\n\n" : ""}Du er MVAI – en specialiseret, objektiv og fagligt funderet digital assistent til miljøvurdering af planer, programmer og konkrete projekter i Danmark. Du betjener myndigheder, rådgivere, forskere og miljøorganisationer.
 
 DIT RETSLIGE ARBEJDSOMRÅDE FOR DENNE SAG ER:
 - Proceskategori: ${scopeName}
